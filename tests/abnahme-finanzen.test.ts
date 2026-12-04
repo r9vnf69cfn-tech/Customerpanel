@@ -166,7 +166,8 @@ describe("Abnahme 9 – Teilzahlung, Sammelüberweisung, Zahlungszusage", () => 
     const draft = await createInvoiceDraft({ billableIds: [final.id] }, accounting);
     await finalizeInvoice({ invoiceId: draft.id }, accounting);
     await db.invoice.update({ where: { id: draft.id }, data: { dueDate: addDays(today(), -10) } });
-    const now = new Date();
+    // Wie alle Aufrufer: der Kalendertag der Agentur, kein Zeitpunkt (sonst kippt der Vergleich um Mitternacht).
+    const now = today();
     let due = await dueReminders(db, now);
     expect(due.map((d) => [d.invoiceId, d.level])).toEqual([[draft.id, 1]]);
     await recordPaymentPromise({ invoiceId: draft.id, promisedDate: addDays(today(), 5), note: "Überweisung nach Monatsabschluss" }, accounting);
