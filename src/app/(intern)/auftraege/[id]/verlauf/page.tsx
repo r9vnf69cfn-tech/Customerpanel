@@ -44,6 +44,25 @@ function delivery(mail: MailGroup): { text: string; bad: boolean } {
   return { text: "teils gesendet, teils im Testpostfach", bad: false };
 }
 
+/** Text eines Eintrags. Lange Texte (Protokolle, Zusammenfassungen) zeigen zuerst den Anfang. */
+function EntryBody({ text }: { text: string }) {
+  const body = "prose-plain whitespace-pre-wrap text-sm text-ink-soft [overflow-wrap:anywhere]";
+  if (text.length <= 420 && text.split("\n").length <= 6) return <p className={`${body} mt-0.5`}>{text}</p>;
+  return (
+    <details className="group mt-0.5">
+      <summary className="cursor-pointer list-none [&::-webkit-details-marker]:hidden">
+        <span className={`${body} line-clamp-3 group-open:hidden`}>{text}</span>
+        <span className="mt-0.5 inline-flex items-center gap-1 text-sm text-ink-mute hover:text-ink">
+          <Icon name="chevron-right" size={12} className="transition-transform group-open:rotate-90" />
+          <span className="underline decoration-line-strong underline-offset-2 group-open:hidden">Ganzen Text lesen</span>
+          <span className="hidden underline decoration-line-strong underline-offset-2 group-open:inline">Text einklappen</span>
+        </span>
+      </summary>
+      <p className={`${body} mt-1`}>{text}</p>
+    </details>
+  );
+}
+
 function MailBlock({ mail, sender }: { mail: MailGroup; sender: string | null }) {
   const state = delivery(mail);
   return (
@@ -133,7 +152,7 @@ function Entry({ item, data, orderId, perms, today }: { item: HistoryItem; data:
       {kind(a.type === "EMAIL_OUT" ? "E-Mail" : (ACTIVITY_TYPE[a.type] ?? a.type))}
       <div className="col-start-2 min-w-0 sm:col-start-auto">
         <p className={`text-base [overflow-wrap:anywhere] ${commitment && a.doneAt ? "text-ink-soft" : "text-ink"}`}>{a.title}</p>
-        {a.body && <p className="prose-plain mt-0.5 whitespace-pre-wrap text-sm text-ink-soft [overflow-wrap:anywhere]">{a.body}</p>}
+        {a.body && <EntryBody text={a.body} />}
         {item.bodyHidden && <p className="mt-0.5 text-sm text-ink-mute">Der Text nennt Beträge und ist nur mit Finanzrecht lesbar.</p>}
         {commitment && (
           <p className="mt-1 text-sm">

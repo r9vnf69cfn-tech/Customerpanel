@@ -93,7 +93,8 @@ export async function getPortalViewer(): Promise<PortalViewer | null> {
   const contactId = decodePreview(store.get(PREVIEW_COOKIE)?.value, user.id);
   if (!contactId) return null;
   const contact = await db.contact.findFirst({
-    where: { id: contactId, company: companyScope(user) },
+    // Archivierte Kontakte haben keinen Zugang mehr – auch die Vorschau zeigt dann nichts.
+    where: { id: contactId, archivedAt: null, company: companyScope(user) },
     select: { id: true, companyId: true, firstName: true, lastName: true, email: true },
   });
   if (!contact) return null;

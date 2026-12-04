@@ -213,6 +213,7 @@ export async function reviewBriefing(briefingId: string, actor: OnboardingActor)
   if (!briefing) throw new ActionError("Das Briefing wurde nicht gefunden.");
   if (briefing.status !== "SUBMITTED") throw new ActionError("Geprüft werden kann nur ein abgesendetes Briefing.");
   await db.briefing.update({ where: { id: briefingId }, data: { status: "REVIEWED", reviewedAt: new Date(), reviewedById: actor.userId } });
+  await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "briefing.reviewed", entityType: "Briefing", entityId: briefingId, summary: "Briefing geprüft", before: { status: "SUBMITTED" }, after: { status: "REVIEWED" }, orderId: briefing.orderId });
 }
 
 /** Öffnet ein abgesendetes Briefing wieder zur Bearbeitung durch den Kunden. */
