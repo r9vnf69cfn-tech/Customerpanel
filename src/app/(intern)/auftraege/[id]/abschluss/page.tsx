@@ -135,14 +135,15 @@ export default async function OrderClosingPage({ params }: { params: Promise<{ i
   ].filter((c): c is string => !!c);
 
   return (
+    <>
+      <p className="mb-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+        <Link href={base} className="inline-flex items-center gap-1.5 text-sm text-ink-mute hover:text-ink">
+          <Icon name="arrow-left" size={13} /> Übersicht
+        </Link>
+        <span className="label">Abschluss und Übergabe</span>
+      </p>
     <div className="grid gap-x-10 gap-y-12 xl:grid-cols-[minmax(0,1fr)_22rem]">
       <div className="min-w-0 space-y-12">
-        <p className="-mb-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
-          <Link href={base} className="inline-flex items-center gap-1.5 text-sm text-ink-mute hover:text-ink">
-            <Icon name="arrow-left" size={13} /> Übersicht
-          </Link>
-          <span className="label">Abschluss und Übergabe</span>
-        </p>
         {order.status === "COMPLETED" && (
           <p className="notice notice-ok">
             Abgeschlossen am {formatDay(order.completedAt)}.{notes.summary ? ` ${notes.summary}` : ""} Übergabe, Rückblick und Wiedervorlage können Sie weiter ergänzen.
@@ -496,5 +497,6 @@ export default async function OrderClosingPage({ params }: { params: Promise<{ i
         )}
       </aside>
     </div>
+    </>
   );
 }

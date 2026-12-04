@@ -158,7 +158,7 @@ export async function offerChangeRequest(changeId: string, actor: ChangeActor) {
     const updated = await tx.changeRequest.update({ where: { id: change.id }, data: { status: "OFFERED", offeredAt: new Date(), offeredById: actor.userId, lockVersion: { increment: 1 } } });
     const net = changeNet(change);
     await logActivity(
-      { type: "STATUS", title: `Nachtrag ${change.number} angeboten: ${change.title}`, body: `${formatMoney(net)} netto${change.scheduleImpactDays ? ` · Termin verschiebt sich um ${change.scheduleImpactDays} Werktage` : ""}`, orderId: change.orderId, authorUserId: actor.userId, authorLabel: actor.label, clientVisible: true, linkUrl: `/auftraege/${change.orderId}/umfang#nachtrag-${change.id}`, linkLabel: "Nachtrag öffnen" },
+      { type: "STATUS", title: `Nachtrag ${change.number} angeboten: ${change.title}`, body: change.scheduleImpactDays ? `Der Termin verschiebt sich um ${change.scheduleImpactDays} ${change.scheduleImpactDays === 1 ? "Werktag" : "Werktage"}, wenn der Nachtrag bestätigt wird.` : "Der Zeitplan bleibt unverändert.", orderId: change.orderId, authorUserId: actor.userId, authorLabel: actor.label, clientVisible: true, linkUrl: `/auftraege/${change.orderId}/umfang#nachtrag-${change.id}`, linkLabel: "Nachtrag öffnen" },
       tx,
     );
     await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "change.offered", entityType: "ChangeRequest", entityId: change.id, summary: `Nachtrag ${change.number} angeboten (${formatMoney(net)} netto)`, orderId: change.orderId }, tx);
@@ -229,14 +229,16 @@ export async function confirmChangeRequest(input: ConfirmChangeInput, actor: Cha
       { actorUserId: actor.contactId ? null : actor.userId, actorContactId: actor.contactId ?? null, actorLabel: actor.label, action: "change.confirmed", entityType: "ChangeRequest", entityId: current.id, summary: `Nachtrag ${current.number} bestätigt von ${input.confirmedByName.trim()} (${input.method})`, after: { netCents: net, method: input.method, note: input.note ?? null }, orderId: current.orderId },
       tx,
     );
+    // Verlaufseinträge nennen keinen Betrag: Im Portal sieht den Preis nur, wer über das Budget
+    // entscheidet, intern nur, wer die Finanzen sieht. Der Betrag steht im Nachtrag und im Protokoll.
     await logActivity(
-      { type: "DECISION", title: `Nachtrag ${current.number} bestätigt: ${current.title}`, body: `${formatMoney(net)} netto · bestätigt von ${input.confirmedByName.trim()} (${input.method})`, orderId: current.orderId, authorUserId: actor.contactId ? null : actor.userId, authorContactId: actor.contactId ?? null, authorLabel: actor.label, clientVisible: true, linkUrl: `/auftraege/${current.orderId}/umfang#nachtrag-${current.id}`, linkLabel: "Nachtrag öffnen" },
+      { type: "DECISION", title: `Nachtrag ${current.number} bestätigt: ${current.title}`, body: `Bestätigt von ${input.confirmedByName.trim()} (${input.method}).`, orderId: current.orderId, authorUserId: actor.contactId ? null : actor.userId, authorContactId: actor.contactId ?? null, authorLabel: actor.label, clientVisible: true, linkUrl: `/auftraege/${current.orderId}/umfang#nachtrag-${current.id}`, linkLabel: "Nachtrag öffnen" },
       tx,
     );
     return updated;
   });
   if (actor.contactId) {
-    await notifyMany(await orderTeamIds(change.orderId), { type: "DECISION", title: `Nachtrag ${change.number} bestätigt`, body: `${change.title} · ${formatMoney(changeNet(change))} netto`, link: `/auftraege/${change.orderId}/umfang#nachtrag-${change.id}` });
+    await notifyMany(await orderTeamIds(change.orderId), { type: "DECISION", title: `Nachtrag ${change.number} bestätigt`, body: `${change.title} · bestätigt von ${change.confirmedByName ?? actor.label}`, link: `/auftraege/${change.orderId}/umfang#nachtrag-${change.id}` });
   }
   await emitEvent("change.confirmed", { entityType: "ChangeRequest", entityId: change.id, orderId: change.orderId, actorUserId: actor.contactId ? null : actor.userId, actorLabel: actor.label });
   return change;
@@ -376,7 +378,7 @@ export async function applyChangeRequest(changeId: string, actor: { userId: stri
           {
             type: "STATUS",
             title: `Nachtrag ${change.number} in den Auftrag übernommen`,
-            body: [`${change.title} · ${formatMoney(net)} netto`, change.extraMinutes ? `Mehraufwand ${formatDuration(change.extraMinutes)}` : "", ...shifted.map((s) => `${s.title}: ${formatDay(s.from)} → ${formatDay(s.to)}`)].filter(Boolean).join("\n"),
+            body: [change.title, change.extraMinutes ? `Mehraufwand ${formatDuration(change.extraMinutes)}` : "", ...shifted.map((s) => `${s.title}: ${formatDay(s.from)} → ${formatDay(s.to)}`)].filter(Boolean).join("\n"),
             orderId: change.orderId,
             authorUserId: actor.userId,
             authorLabel: actor.label,

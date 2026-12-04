@@ -98,6 +98,26 @@ export function formatSlots<V, P extends SlotProof<V>>(formats: string[], proofs
   });
 }
 
+/**
+ * Station, wie sie aus den Tatsachen folgt. Die Entscheidung des Kunden fällt je Format – ein
+ * Motiv mit Feed und Story kann zugleich eine Freigabe und einen Änderungswunsch haben. Deshalb
+ * zählt für alles zwischen Schnitt und Einsatz der Stand der Fassungen, nicht der zuletzt
+ * gespeicherte Wert: liegt etwas beim Kunden, wartet das Motiv dort; ist etwas zurückgegeben,
+ * ist es in Überarbeitung; ist etwas freigegeben, ist es einsatzbereit.
+ */
+export function effectiveStage(creative: { stage: string; archivedAt?: Date | null }, slots: { state: SlotState }[]): PipelineStage {
+  const stored = pipelineStage(creative);
+  if (stored === "ARCHIVED" || stored === "LIVE" || stored === "EVALUATION") return stored;
+  const has = (state: SlotState) => slots.some((s) => s.state === state);
+  if (has("AT_CLIENT")) return "CLIENT_APPROVAL";
+  if (has("CHANGES")) return "EDIT";
+  if (has("APPROVED")) return "APPROVED";
+  // Eine Fassung liegt intern vor: Sie wird geprüft – es sei denn, das Motiv wurde bewusst zurück in den Schnitt gestellt.
+  if (has("INTERNAL")) return stored === "PRODUCTION" || stored === "EDIT" ? stored : "INTERNAL_REVIEW";
+  // Ohne Fassung gibt es nichts zu prüfen oder freizugeben.
+  return stored === "INTERNAL_REVIEW" || stored === "CLIENT_APPROVAL" || stored === "APPROVED" ? "PRODUCTION" : stored;
+}
+
 /** Kurzfassung für Listen: welche Formate fehlen, welche Freigaben stehen aus. */
 export function slotSummary(slots: { key: FormatKey; state: SlotState }[]): { missing: FormatKey[]; pending: FormatKey[]; changes: FormatKey[]; approved: FormatKey[]; internal: FormatKey[] } {
   const pick = (state: SlotState) => slots.filter((s) => s.state === state).map((s) => s.key);
@@ -130,6 +150,10 @@ export function moveBlocker(from: PipelineStage, to: PipelineStage, ctx: MoveCon
   if (ctx.atClient && to !== "CLIENT_APPROVAL") return "Das Motiv liegt dem Kunden zur Freigabe vor. Ziehen Sie die Freigabe zurück, bevor Sie es weiterführen.";
   if (to === "CLIENT_APPROVAL") return "Zum Kunden geht ein Motiv über „Zur Freigabe vorlegen“ – erst damit kann er entscheiden.";
   if (to === "INTERNAL_REVIEW" && !ctx.hasVersion) return "Für die interne Prüfung fehlt eine Fassung. Laden Sie zuerst eine Datei hoch.";
+  if ((to === "IDEA" || to === "SCRIPT" || to === "RAW") && ctx.hasVersion) return "Zu diesem Motiv gibt es bereits eine Fassung. Zurück geht es in den Schnitt, nicht an den Anfang.";
+  if (EARLY_STAGES.includes(to) || to === "INTERNAL_REVIEW") {
+    if (from === "APPROVED" || from === "LIVE" || from === "EVALUATION") return "Das Motiv ist freigegeben. Für eine Überarbeitung laden Sie eine neue Fassung hoch – sie braucht eine eigene Freigabe.";
+  }
   if (to === "APPROVED" && !ctx.hasApproved) return "Einsatzbereit ist ein Motiv erst, wenn der Kunde mindestens ein Format freigegeben hat.";
   if (to === "LIVE") {
     if (!ctx.hasApproved) return "Im Einsatz kann nur sein, was der Kunde freigegeben hat.";
@@ -166,12 +190,21 @@ export function nextStage(from: PipelineStage): PipelineStage | null {
   }
 }
 
-/** Stationen, an die sich ein Motiv von Hand stellen lässt (ohne Prüfung der Voraussetzungen). */
+/** Stationen, an die sich ein Motiv von Hand stellen lässt (Voraussetzungen prüft `moveBlocker`). */
 export function manualTargets(from: PipelineStage): PipelineStage[] {
-  if (from === "ARCHIVED" || from === "CLIENT_APPROVAL") return [];
-  const targets: PipelineStage[] = ["IDEA", "SCRIPT", "RAW", "PRODUCTION", "INTERNAL_REVIEW"];
-  if (from === "APPROVED" || from === "LIVE" || from === "EVALUATION") targets.push("APPROVED", "LIVE", "EVALUATION");
-  return targets.filter((t) => t !== from);
+  switch (from) {
+    case "ARCHIVED":
+    case "CLIENT_APPROVAL":
+      return [];
+    case "APPROVED":
+      return ["LIVE"];
+    case "LIVE":
+      return ["EVALUATION", "APPROVED"];
+    case "EVALUATION":
+      return ["LIVE"];
+    default:
+      return (["IDEA", "SCRIPT", "RAW", "PRODUCTION", "INTERNAL_REVIEW"] as PipelineStage[]).filter((t) => t !== from);
+  }
 }
 
 // ── Nutzungsrechte und Bestand ──────────────────────────────────────────────

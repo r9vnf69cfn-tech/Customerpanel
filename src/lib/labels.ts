@@ -168,17 +168,20 @@ export const DECISION: LabelMap = {
   CHANGES_REQUESTED: { label: "Änderung verlangt", tone: "bad" },
 };
 
-/** Stationen eines Anzeigenmotivs – von der Idee bis zur Auswertung. */
+/** Stationen eines Anzeigenmotivs – von der Idee bis ins Archiv (Reihenfolge: `@/lib/creative-pipeline`). */
 export const CREATIVE_STAGE: LabelMap = {
   IDEA: { label: "Idee", tone: "open" },
-  BRIEFING: { label: "Briefing", tone: "open" },
-  PRODUCTION: { label: "Produktion", tone: "info" },
+  SCRIPT: { label: "Skript", tone: "open" },
+  BRIEFING: { label: "Skript", tone: "open" },
+  RAW: { label: "Rohmaterial", tone: "open" },
+  PRODUCTION: { label: "Schnitt", tone: "info" },
+  EDIT: { label: "Überarbeitung", tone: "bad" },
   INTERNAL_REVIEW: { label: "Interne Prüfung", tone: "info" },
-  CLIENT_APPROVAL: { label: "Beim Kunden", tone: "warn" },
-  EDIT: { label: "Überarbeitung", tone: "warn" },
-  APPROVED: { label: "Freigegeben", tone: "ok" },
-  LIVE: { label: "Läuft", tone: "ok" },
+  CLIENT_APPROVAL: { label: "Kundenfreigabe", tone: "warn" },
+  APPROVED: { label: "Einsatzbereit", tone: "ok" },
+  LIVE: { label: "Im Einsatz", tone: "ok" },
   EVALUATION: { label: "Auswertung", tone: "neutral" },
+  ARCHIVED: { label: "Archiviert", tone: "neutral" },
 };
 export const CREATIVE_STAGES = Object.keys(CREATIVE_STAGE);
 

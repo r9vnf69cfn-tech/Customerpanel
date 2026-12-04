@@ -958,6 +958,24 @@ export async function saveQuietHours(input: { mode: QuietMode; from: string; to:
   });
 }
 
+/** Wie viele Tage der Link einer neuen Einladung gilt (1 bis 90). Offene Einladungen behalten ihr Ablaufdatum. */
+export async function saveInvitationDays(input: { days: number }, actor: SettingsActor): Promise<{ changed: boolean }> {
+  if (!Number.isInteger(input.days) || input.days < 1 || input.days > 90) throw new ActionError("Möglich sind 1 bis 90 Tage.", { days: "Bitte 1 bis 90 Tage angeben." });
+  return db.$transaction(async (tx) => {
+    const agency = await lockAgency(tx);
+    if (agency.security.invitationDays === input.days) return { changed: false };
+    const row = await tx.agencySettings.findUniqueOrThrow({ where: { id: "agency" }, select: { retention: true } });
+    const retention = row.retention && typeof row.retention === "object" && !Array.isArray(row.retention) ? (row.retention as Record<string, unknown>) : {};
+    const security = retention.security && typeof retention.security === "object" && !Array.isArray(retention.security) ? (retention.security as Record<string, unknown>) : {};
+    await tx.agencySettings.update({ where: { id: "agency" }, data: { retention: { ...retention, security: { ...security, invitationDays: input.days } } as Prisma.InputJsonValue } });
+    await audit(
+      { actorUserId: actor.userId, actorLabel: actor.label, action: "agency.invitation_days", entityType: "AgencySettings", entityId: "agency", summary: `Gültigkeit neuer Einladungen geändert: ${input.days} ${input.days === 1 ? "Tag" : "Tage"}`, before: { invitationDays: agency.security.invitationDays }, after: { invitationDays: input.days } },
+      tx,
+    );
+    return { changed: true };
+  });
+}
+
 /** Ostersonntag eines Jahres (gregorianischer Kalender). */
 export function easterSunday(year: number): Date {
   const a = year % 19;

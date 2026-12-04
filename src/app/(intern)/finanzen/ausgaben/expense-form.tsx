@@ -38,7 +38,7 @@ const RATES = [
  * Formular einer Ausgabe. Netto und Umsatzsteuer werden getrennt erfasst; die Steuer lässt sich
  * mit einem Klick aus dem Netto errechnen, bleibt aber frei – maßgeblich ist der Beleg.
  */
-export function ExpenseForm({ orders, categories, passThroughCategory, todayIso, initial, fixedOrderId }: { orders: ExpenseOrderOption[]; categories: readonly string[]; passThroughCategory: string; todayIso: string; initial?: ExpenseValues; /** Auftrag vorgegeben (Erfassung aus der Auftragsakte). */ fixedOrderId?: string }) {
+export function ExpenseForm({ orders, categories, passThroughCategory, todayIso, initial, fixedOrderId, defaultOrderId }: { orders: ExpenseOrderOption[]; categories: readonly string[]; passThroughCategory: string; todayIso: string; initial?: ExpenseValues; /** Auftrag vorgegeben (Erfassung aus der Auftragsakte). */ fixedOrderId?: string; /** Vorauswahl, z. B. wenn die Liste nach einem Auftrag gefiltert ist. */ defaultOrderId?: string }) {
   const [net, setNet] = useState(initial ? formatMoneyPlain(initial.netCents) : "");
   const [tax, setTax] = useState(initial ? formatMoneyPlain(initial.taxCents) : "");
   const [category, setCategory] = useState(initial?.category ?? categories[0]);
@@ -86,7 +86,7 @@ export function ExpenseForm({ orders, categories, passThroughCategory, todayIso,
         </div>
       </div>
       {!fixedOrderId && (
-        <SelectField label="Auftrag" name="orderId" defaultValue={initial?.orderId ?? ""} hint="Mit Auftrag zählt die Ausgabe in dessen Fremdkosten. Ohne Auftrag ist sie eine allgemeine Ausgabe der Agentur.">
+        <SelectField label="Auftrag" name="orderId" defaultValue={initial?.orderId ?? defaultOrderId ?? ""} hint="Mit Auftrag zählt die Ausgabe in dessen Fremdkosten. Ohne Auftrag ist sie eine allgemeine Ausgabe der Agentur.">
           <option value="">Ohne Auftrag</option>
           {orders.map((order) => (
             <option key={order.id} value={order.id}>

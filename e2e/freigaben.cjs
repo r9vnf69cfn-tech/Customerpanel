@@ -194,7 +194,7 @@ async function sendDecision(page, { twice = false, picture: name } = {}) {
   check((await overflowX(cp)).length === 0, "Freigabe im Portal ohne waagerechten Überlauf (390 px)");
   const stageWidth = await section(cp, names[0]).locator("img").first().evaluate((img) => img.getBoundingClientRect().width);
   check(stageWidth >= 380, `Der Entwurf nutzt auf dem Smartphone die volle Breite (${Math.round(stageWidth)} px)`);
-  check(/korrekturrunden\s+anzeigenmotive\s+\d+ von \d+ vereinbarten verbraucht/i.test(await text(cp)), "Vereinbarte und verbrauchte Korrekturrunden stehen über den Entwürfen");
+  check(/korrekturrunden\s+anzeigenmotive\s+(\d+ von \d+ vereinbarten verbraucht|\d+ vereinbart, \d+ verbraucht)/i.test(await text(cp)), "Vereinbarte und verbrauchte Korrekturrunden stehen über den Entwürfen");
   await snap(cp, "03-portal-offen-phone");
 
   // Zwei weitere Geräte mit demselben, bald veralteten Stand

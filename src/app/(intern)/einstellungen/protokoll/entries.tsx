@@ -169,6 +169,7 @@ const KEY_LABELS: Record<string, string> = {
   taxRateBp: "Steuersatz",
   discountBp: "Rabatt",
   paymentTermDays: "Zahlungsziel",
+  invitationDays: "Gültigkeit neuer Einladungen",
   assigneeId: "Zuständig",
   leadUserId: "Verantwortlich",
   visibility: "Sichtbarkeit",

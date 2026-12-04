@@ -26,7 +26,7 @@ export const metadata: Metadata = { title: "Ausgaben" };
 const PAGE_SIZE = 25;
 const BASE = "/finanzen/ausgaben";
 // Belegdatum · Lieferant und Zweck · Kategorie · Betrag · Zahlung · Aktionen
-const COLS = "lg:grid-cols-[6.5rem_minmax(0,1fr)_9rem_8.5rem_10rem_11.5rem]";
+const COLS = "lg:grid-cols-[6.5rem_minmax(0,1fr)_8.5rem_8.5rem_10.5rem_10.5rem]";
 
 const PERIODS = [
   { value: "monat", label: "Dieser Monat" },
@@ -52,7 +52,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   const user = await requirePermission("finance.view");
   const params = await searchParams;
   const q = param(params, "q");
-  const category = paramOf(params, "kategorie", ["", ...EXPENSE_CATEGORIES] as const, "");
+  const category = param(params, "kategorie") ?? "";
   const status = paramOf(params, "status", ["", "offen", "bezahlt"] as const, "");
   const period = paramOf(params, "zeitraum", ["", "monat", "vormonat", "jahr", "vorjahr"] as const, "");
   const view = paramOf(params, "ansicht", ["liste", "auftraege"] as const, "liste");
@@ -86,8 +86,10 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
     ],
   };
 
-  const [totals, orders, focusOrder, editing] = await Promise.all([
+  const [totals, used, orders, focusOrder, editing] = await Promise.all([
     expenseTotals(db, where),
+    // Kategorien aus dem Bestand bleiben filterbar, auch wenn sie nicht mehr zur Auswahl gehören.
+    db.expense.findMany({ where: expenseScope(user), distinct: ["category"], select: { category: true } }),
     canEdit
       ? db.order.findMany({ where: { AND: [orderScope(user), { status: { not: "CANCELLED" } }] }, select: { id: true, number: true, title: true, company: { select: { name: true } } }, orderBy: { createdAt: "desc" }, take: 300 })
       : [],
@@ -122,6 +124,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
   const filtered = !!(q || category || status || period || orderParam);
   const closeEdit = hrefWith(BASE, params, { bearbeiten: null });
   const categories = [...new Set([...EXPENSE_CATEGORIES, ...(editing ? [editing.category] : [])])];
+  const filterCategories = [...new Set([...EXPENSE_CATEGORIES, ...used.map((u) => u.category)])];
 
   return (
     <div>
@@ -142,7 +145,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
               description="Eingangsrechnung oder Fremdkosten mit Beleg."
               wide
             >
-              <ExpenseForm orders={orderOptions} categories={EXPENSE_CATEGORIES} passThroughCategory={PASS_THROUGH_CATEGORY} todayIso={todayIso} initial={focusOrder ? { id: "", vendor: "", category: EXPENSE_CATEGORIES[0], description: "", dateIso: todayIso, netCents: 0, taxCents: 0, vendorInvoiceNo: "", orderId: focusOrder.id, paidOnIso: "", rebillable: false, receipt: null } : undefined} />
+              <ExpenseForm orders={orderOptions} categories={EXPENSE_CATEGORIES} passThroughCategory={PASS_THROUGH_CATEGORY} todayIso={todayIso} defaultOrderId={focusOrder?.id} />
             </Dialog>
           )
         }
@@ -198,7 +201,7 @@ export default async function ExpensesPage({ searchParams }: { searchParams: Pro
         <div className="flex flex-wrap items-center justify-between gap-x-4 gap-y-2">
           <FilterBar label="Ausgaben filtern">
             <FilterSearch placeholder="Lieferant, Zweck, Auftrag" defaultValue={q} />
-            <FilterSelect name="kategorie" label="Kategorie" defaultValue={category} allLabel="Alle Kategorien" options={EXPENSE_CATEGORIES.map((c) => ({ value: c, label: c }))} />
+            <FilterSelect name="kategorie" label="Kategorie" defaultValue={category} allLabel="Alle Kategorien" options={filterCategories.map((c) => ({ value: c, label: c }))} />
             <FilterSelect
               name="status"
               label="Zahlung"
@@ -306,6 +309,19 @@ async function ExpenseList({ where, page, params, canEdit, todayIso, total }: { 
                 ) : (
                   <State tone="warn">Noch nicht bezahlt</State>
                 )}
+                {canEdit && !expense.paidOn && (
+                  <div className="lg:-ml-2">
+                    <Dialog trigger="Zahlung eintragen" triggerClassName="btn btn-quiet btn-sm" triggerLabel={`Zahlung an ${expense.vendor} eintragen`} title="Zahlung eintragen" description={`${expense.vendor} · ${formatMoney(gross)} brutto`}>
+                      <ActionForm action={setExpensePaidAction}>
+                        <input type="hidden" name="expenseId" value={expense.id} />
+                        <Field label="Bezahlt am" name="paidOn" type="date" required max={todayIso} defaultValue={todayIso} data-autofocus />
+                        <DialogActions>
+                          <SubmitButton pendingLabel="Wird gespeichert …">Als bezahlt eintragen</SubmitButton>
+                        </DialogActions>
+                      </ActionForm>
+                    </Dialog>
+                  </div>
+                )}
               </div>
               <div className="order-6 col-span-2 flex min-w-0 flex-wrap items-center gap-1 lg:order-none lg:col-span-1 lg:-my-1 lg:justify-end">
                 {hasReceipt ? (
@@ -314,17 +330,6 @@ async function ExpenseList({ where, page, params, canEdit, todayIso, total }: { 
                   </a>
                 ) : (
                   <span className="px-2 text-xs text-ink-mute">kein Beleg</span>
-                )}
-                {canEdit && !expense.paidOn && (
-                  <Dialog trigger="Zahlung eintragen" triggerClassName="btn btn-quiet btn-sm" triggerLabel={`Zahlung an ${expense.vendor} eintragen`} title="Zahlung eintragen" description={`${expense.vendor} · ${formatMoney(gross)} brutto`}>
-                    <ActionForm action={setExpensePaidAction}>
-                      <input type="hidden" name="expenseId" value={expense.id} />
-                      <Field label="Bezahlt am" name="paidOn" type="date" required max={todayIso} defaultValue={todayIso} data-autofocus />
-                      <DialogActions>
-                        <SubmitButton pendingLabel="Wird gespeichert …">Als bezahlt eintragen</SubmitButton>
-                      </DialogActions>
-                    </ActionForm>
-                  </Dialog>
                 )}
                 {canEdit && (
                   <Link href={hrefWith(BASE, params, { bearbeiten: expense.id })} scroll={false} className="btn btn-quiet btn-sm" aria-label={`Ausgabe ${expense.vendor} bearbeiten`}>

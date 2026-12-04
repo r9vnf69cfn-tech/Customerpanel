@@ -66,13 +66,14 @@ export default async function OrderTeamPage({ params }: { params: Promise<{ id: 
   const team = [...(order.leadUser ? [{ user: { ...order.leadUser, role: null as string | null }, role: "Verantwortlich", lead: true }] : []), ...order.members.filter((m) => m.userId !== order.leadUserId).map((m) => ({ user: m.user, role: m.role, lead: false }))];
 
   return (
-    <div className="max-w-6xl space-y-12">
-      <p className="-mb-6 flex flex-wrap items-baseline gap-x-3 gap-y-1">
+    <div className="max-w-6xl">
+      <p className="mb-5 flex flex-wrap items-baseline gap-x-3 gap-y-1">
         <Link href={`/auftraege/${order.id}`} className="inline-flex items-center gap-1.5 text-sm text-ink-mute hover:text-ink">
           <Icon name="arrow-left" size={13} /> Übersicht
         </Link>
         <span className="label">Team und Ansprechpartner</span>
       </p>
+      <div className="space-y-12">
       <Section
         title="Team der Agentur"
         description="Wer hier steht, sieht den Auftrag und kann Aufgaben übernehmen. Freie Mitarbeitende arbeiten in genau einem Auftrag."
@@ -273,6 +274,7 @@ export default async function OrderTeamPage({ params }: { params: Promise<{ id: 
         )}
         <p className="mt-3 text-xs text-ink-mute">Ohne Portalzugang gelten Material, Freigabe, Budget und Berichte nicht – diese Häkchen werden beim Speichern entfernt.</p>
       </Section>
+      </div>
     </div>
   );
 }

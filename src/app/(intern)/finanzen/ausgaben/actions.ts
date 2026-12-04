@@ -2,7 +2,8 @@
 
 import { z } from "zod";
 import { assertOrderAccess } from "@/lib/access";
-import { formAction } from "@/lib/action";
+import { ActionError, formAction } from "@/lib/action";
+import { db } from "@/lib/db";
 import { actionUser } from "@/lib/session";
 import { zBool, zDay, zId, zMoney, zOptionalDay, zOptionalId, zOptionalMoney, zOptionalText, zText } from "@/lib/validation";
 import { createExpense, deleteExpense, EXPENSE_CATEGORIES, setExpensePaid, updateExpense } from "@/server/expenses";
@@ -14,7 +15,7 @@ import { assertExpenseAccess } from "./scope";
 
 const fields = {
   vendor: zText(200, "Bitte den Lieferanten angeben."),
-  category: z.enum(EXPENSE_CATEGORIES, { error: "Bitte eine Kategorie wählen." }),
+  category: zText(60, "Bitte eine Kategorie wählen."),
   description: zOptionalText(500),
   date: zDay,
   net: zMoney,
@@ -31,6 +32,10 @@ const fields = {
 export const saveExpenseAction = formAction(z.object({ expenseId: zOptionalId, ...fields }), async (data) => {
   const user = await actionUser("finance.prepare");
   if (data.orderId) await assertOrderAccess(user, data.orderId);
+  if (data.expenseId) await assertExpenseAccess(user, data.expenseId);
+  // Neue Kategorien entstehen nicht nebenbei; eine ältere bleibt an ihrer Ausgabe erhalten.
+  const known = (EXPENSE_CATEGORIES as readonly string[]).includes(data.category) || (!!data.expenseId && (await db.expense.count({ where: { id: data.expenseId, category: data.category } })) > 0);
+  if (!known) throw new ActionError("Bitte eine Kategorie aus der Liste wählen.", { category: "Unbekannte Kategorie." });
   const input = {
     vendor: data.vendor,
     category: data.category,
@@ -44,7 +49,6 @@ export const saveExpenseAction = formAction(z.object({ expenseId: zOptionalId, .
     rebillable: data.rebillable,
   };
   if (data.expenseId) {
-    await assertExpenseAccess(user, data.expenseId);
     // Ohne neuen Upload bleibt der vorhandene Beleg, außer er wird ausdrücklich entfernt.
     await updateExpense(data.expenseId, { ...input, receiptFileId: data.receiptFileId ?? (data.removeReceipt ? null : undefined) }, financeActor(user));
     return { message: "Ausgabe gespeichert." };
@@ -62,9 +66,10 @@ export const setExpensePaidAction = formAction(z.object({ expenseId: zId, paidOn
 });
 
 /** Entfernt eine irrtümlich erfasste Ausgabe. */
-export const deleteExpenseAction = formAction(z.object({ expenseId: zId }), async (data) => {
+export const deleteExpenseAction = formAction(z.object({ expenseId: zId, back: zOptionalText(600) }), async (data) => {
   const user = await actionUser("finance.prepare");
   await assertExpenseAccess(user, data.expenseId);
   await deleteExpense(data.expenseId, financeActor(user));
-  return { message: "Ausgabe entfernt." };
+  // Zurück zur Liste mit denselben Filtern – nur innerhalb dieser Seite.
+  return data.back.startsWith("/finanzen/ausgaben") ? { message: "Ausgabe entfernt.", redirectTo: data.back } : { message: "Ausgabe entfernt." };
 });

@@ -145,6 +145,49 @@ const isoIn = (days) => new Date(Date.now() + days * 86400000).toISOString().sli
   check((await page.locator(`main a[href='${leadUrl}']`).count()) === 1, "Listenansicht mit Suche findet die Anfrage");
   await picture(page, "w10-pipeline-liste-desktop.png");
 
+  // Phasen anlegen und löschen
+  await go(page, "/vertrieb");
+  await page.locator("main button", { hasText: "Phasen" }).first().click();
+  await page.waitForSelector("dialog.dialog[open] section[aria-label=Phasen]");
+  const stageName = `Prüfphase ${stamp}`;
+  const newStage = page.locator("dialog.dialog[open] form:has(button:has-text('Phase anlegen'))");
+  await newStage.locator("[name=name]").fill(stageName);
+  await newStage.locator("button[type=submit]").click();
+  check(await hasText(page, "Phase angelegt"), "Neue Phase angelegt");
+  const column = await page
+    .waitForSelector(`section[aria-label='Phase ${stageName}']`, { state: "attached", timeout: 10000 })
+    .then(() => true)
+    .catch(() => false);
+  check(column, "Die neue Phase erscheint als Spalte der Pipeline");
+  await page.locator(`dialog.dialog[open] button[aria-label='${stageName} löschen']`).click();
+  check(await hasText(page, "Phase gelöscht"), "Leere Phase wieder gelöscht");
+  await page.keyboard.press("Escape");
+
+  // Anfrage von Hand erfassen, Verlauf und Angaben pflegen, als unseriös aussortieren
+  const manual = `Prüfkontakt ${stamp}`;
+  await page.locator("main button", { hasText: "Anfrage erfassen" }).first().click();
+  await page.waitForSelector("dialog.dialog[open] [name=companyName]");
+  await page.fill("dialog.dialog[open] [name=companyName]", manual);
+  const source = page.locator("dialog.dialog[open] [name=source]");
+  if ((await source.evaluate((el) => el.tagName)) === "SELECT") await source.selectOption({ index: 1 });
+  else await source.fill("Telefon");
+  await page.locator("dialog.dialog[open] form:has([name=companyName]) button[type=submit]").click();
+  await page.waitForURL(/\/vertrieb\/anfragen\/[^/]+$/, { timeout: 15000 }).catch(() => {});
+  check(/\/vertrieb\/anfragen\/[^/]+$/.test(new URL(page.url()).pathname) && (await hasText(page, manual)), "Anfrage von Hand erfasst – die Akte öffnet sich");
+  const entry = page.locator("form:has([name=body]):has(button:has-text('Festhalten'))");
+  await entry.locator("[name=body]").fill(`Rückruf vereinbart ${stamp}`);
+  await entry.locator("button[type=submit]").click();
+  check(await hasText(page, `Rückruf vereinbart ${stamp}`), "Telefonat im Verlauf festgehalten");
+  await page.locator("main button", { hasText: "Angaben bearbeiten" }).click();
+  await page.waitForSelector("dialog.dialog[open] [name=phone]");
+  await page.fill("dialog.dialog[open] [name=phone]", "0221 555 01 55");
+  await page.locator("dialog.dialog[open] form:has([name=phone]) button[type=submit]").click();
+  check(await hasText(page, "0221 555 01 55"), "Angaben der Anfrage geändert");
+  await page.locator("main button", { hasText: "Als unseriös markieren" }).click();
+  await page.waitForURL((url) => url.pathname === "/vertrieb", { timeout: 15000 }).catch(() => {});
+  await page.waitForTimeout(400);
+  check(new URL(page.url()).pathname === "/vertrieb" && (await page.locator("li[data-lead]", { hasText: manual }).count()) === 0, "Als unseriös markierte Anfrage verschwindet aus der Pipeline");
+
   // ── 4. Dubletten prüfen und zusammenführen, Kunden anlegen ────────────────────────────
   await go(page, `/vertrieb?ansicht=liste&q=${encodeURIComponent("Bergmann & Söhne")}`);
   const carpenter = page.locator("main a[href^='/vertrieb/anfragen/']").first();

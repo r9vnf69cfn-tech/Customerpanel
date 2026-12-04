@@ -2,20 +2,25 @@ import Link from "next/link";
 import { forbidden } from "next/navigation";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { ActionButton, ActionForm, SubmitButton, TextArea } from "@/components/ui/form";
-import { Explain, Money, Section, State } from "@/components/ui/page";
-import { formatDay, formatDayShort, formatPeriod, toDay } from "@/lib/dates";
+import { Money, Section, State } from "@/components/ui/page";
+import { formatDay, formatDayShort, formatPeriod, isoDay, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { plural } from "@/lib/format";
 import { BILLABLE_STATUS, BILLING_MODE, INVOICE_TYPE } from "@/lib/labels";
-import { formatDuration, formatMoney, lineNet } from "@/lib/money";
+import { formatMoney, lineNet } from "@/lib/money";
 import { orderFinance } from "@/server/billing";
+import { EXPENSE_CATEGORIES, PASS_THROUGH_CATEGORY } from "@/server/expenses";
+import { projectProfit } from "@/server/project-profit";
+import { ExpenseForm } from "@/app/(intern)/finanzen/ausgaben/expense-form";
 import { createDraftAction, markReadyAction } from "@/app/(intern)/finanzen/actions";
 import { invoiceState, openOf, prepareLabel, triggerLabel } from "@/app/(intern)/finanzen/lib";
 import { loadOrderFile } from "../data";
+import { ProfitSection } from "./profit";
 
 // Finanzen eines Auftrags. Vier Stände stehen getrennt nebeneinander: vereinbart, abrechenbar,
 // berechnet, bezahlt. Abgerechnet wird nur, was vereinbart und abrechenbar ist; Werbebudget,
 // das der Kunde direkt an die Plattform zahlt, erscheint in keiner dieser Zahlen.
+// Der Projektertrag (nur mit „Kalkulation einsehen“) trennt Ertrag und Liquidität.
 
 const ROWS = "lg:grid-cols-[minmax(0,1fr)_7.5rem_12rem_12.5rem]";
 
@@ -38,6 +43,8 @@ export default async function OrderFinancePage({ params }: { params: Promise<{ i
     db.changeRequest.findMany({ where: { orderId: id, status: { in: ["OFFERED", "CONFIRMED"] } }, orderBy: { number: "asc" } }),
     db.expense.findMany({ where: { orderId: id }, orderBy: { date: "desc" } }),
   ]);
+  const profit = perms.margins ? await projectProfit(db, id, today) : null;
+  const passThroughCents = expenses.filter((e) => e.category === PASS_THROUGH_CATEGORY).reduce((sum, e) => sum + e.netCents, 0);
 
   const base = `/auftraege/${order.id}`;
   const items = order.items.filter((i) => i.status !== "CANCELLED");
@@ -107,7 +114,7 @@ export default async function OrderFinancePage({ params }: { params: Promise<{ i
       <div className="grid gap-x-12 gap-y-10 xl:grid-cols-[minmax(0,1fr)_21rem]">
         <div className="min-w-0 space-y-10">
           {original.length > 0 && (
-            <Section title="Auftragswert der einmaligen Leistungen" description="Ursprünglich vereinbart, davon berechnet und was noch aussteht. Nachträge stehen getrennt darunter.">
+            <Section id="auftragswert" title="Auftragswert der einmaligen Leistungen" description="Ursprünglich vereinbart, davon berechnet und was noch aussteht. Nachträge stehen getrennt darunter.">
               <dl className="max-w-2xl">
                 {original.map((item) => (
                   <div key={item.id} className="flex items-baseline justify-between gap-6 border-b border-line py-1.5">
@@ -337,6 +344,8 @@ export default async function OrderFinancePage({ params }: { params: Promise<{ i
               </div>
             )}
           </Section>
+
+          {profit && <ProfitSection orderId={order.id} orderNumber={order.number} profit={profit} />}
         </div>
 
         <aside className="min-w-0 space-y-9">
@@ -376,56 +385,21 @@ export default async function OrderFinancePage({ params }: { params: Promise<{ i
             </Section>
           )}
 
-          {perms.margins && (
-            <Section title="Deckungsbeitrag" description="Ertrag des Auftrags – unabhängig davon, was schon bezahlt ist.">
-              <table className="tbl tbl-inset">
-                <thead>
-                  <tr>
-                    <th></th>
-                    <th className="r">Plan</th>
-                    <th className="r">Ist</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  <tr>
-                    <td>Honorar</td>
-                    <td className="r num">{oneTime > 0 ? formatMoney(oneTime) : "–"}</td>
-                    <td className="r num">{formatMoney(finance.invoicedNetCents)}</td>
-                  </tr>
-                  <tr>
-                    <td>Arbeitszeit</td>
-                    <td className="r num">{finance.plannedMinutes === null ? <span className="text-amber">fehlt</span> : formatDuration(finance.plannedMinutes)}</td>
-                    <td className="r num">{formatDuration(finance.actualMinutes)}</td>
-                  </tr>
-                  <tr>
-                    <td>Arbeitskosten</td>
-                    <td className="r num">{finance.plannedLabourCents === null ? <span className="text-amber">fehlt</span> : formatMoney(finance.plannedLabourCents)}</td>
-                    <td className="r num">{formatMoney(finance.actualLabourCents)}</td>
-                  </tr>
-                  <tr>
-                    <td>Fremdkosten</td>
-                    <td className="r num">{finance.expectedExternalCents === null ? <span className="text-amber">fehlt</span> : formatMoney(finance.expectedExternalCents)}</td>
-                    <td className="r num">{formatMoney(finance.actualExpenseCents)}</td>
-                  </tr>
-                  <tr>
-                    <td className="font-semibold">Deckungsbeitrag</td>
-                    <td className="r num font-semibold">{finance.expectedMarginCents === null ? <span className="text-amber">–</span> : formatMoney(finance.expectedMarginCents)}</td>
-                    <td className={`r num font-semibold ${finance.actualMarginCents < 0 ? "text-red" : ""}`}>{formatMoney(finance.actualMarginCents)}</td>
-                  </tr>
-                </tbody>
-              </table>
-              {finance.missing.length > 0 && <p className="mt-2 text-xs text-amber [overflow-wrap:anywhere]">Es fehlt: {finance.missing.join(", ")}. Fehlende Werte werden nicht als 0 gerechnet.</p>}
-              <div className="mt-2">
-                <Explain summary="So wird gerechnet">
-                  <p>Plan: vereinbartes Honorar der einmaligen Leistungen abzüglich kalkulierter Arbeitszeit zum internen Kostensatz und erwarteter Fremdkosten.</p>
-                  <p className="mt-1">Ist: bisher berechnetes Honorar (netto) des gesamten Auftrags abzüglich erfasster Arbeitszeit und gebuchter Fremdkosten. Zahlungseingänge spielen hier keine Rolle – sie stehen oben unter „Bezahlt“.</p>
-                  {finance.unratedMinutes > 0 && <p className="mt-1">{formatDuration(finance.unratedMinutes)} erfasste Zeit haben keinen Kostensatz und fehlen in den Arbeitskosten.</p>}
-                </Explain>
-              </div>
-            </Section>
-          )}
-
-          <Section title="Fremdkosten" actions={<Link href="/finanzen/ausgaben" className="link text-sm">Ausgaben</Link>}>
+          <Section
+            title="Fremdkosten"
+            actions={
+              <>
+                {perms.financePrepare && (
+                  <Dialog trigger="Ausgabe erfassen" triggerClassName="btn btn-secondary btn-sm" title="Ausgabe erfassen" description={`Eingangsrechnung oder Fremdkosten zu ${order.number}.`} wide>
+                    <ExpenseForm orders={[]} categories={EXPENSE_CATEGORIES} passThroughCategory={PASS_THROUGH_CATEGORY} todayIso={isoDay(today)} fixedOrderId={order.id} />
+                  </Dialog>
+                )}
+                <Link href={`/finanzen/ausgaben?auftrag=${order.id}`} className="link text-sm">
+                  Alle Belege
+                </Link>
+              </>
+            }
+          >
             {expenses.length === 0 ? (
               <p className="text-sm text-ink-mute">Für diesen Auftrag sind keine Ausgaben gebucht.</p>
             ) : (
@@ -437,6 +411,15 @@ export default async function OrderFinancePage({ params }: { params: Promise<{ i
                       <p className="text-xs text-ink-mute [overflow-wrap:anywhere]">
                         <span className="num">{formatDay(expense.date)}</span> · {expense.category}
                         {expense.description ? ` · ${expense.description}` : ""}
+                        {expense.paidOn ? "" : " · noch nicht bezahlt"}
+                        {expense.receiptFileId && (
+                          <>
+                            {" · "}
+                            <a href={`/api/dateien/${expense.receiptFileId}`} target="_blank" rel="noreferrer" className="link">
+                              Beleg
+                            </a>
+                          </>
+                        )}
                       </p>
                     </div>
                     <p className="num text-right">{formatMoney(expense.netCents)}</p>
@@ -446,6 +429,7 @@ export default async function OrderFinancePage({ params }: { params: Promise<{ i
                   <p className="font-medium">{plural(expenses.length, "Beleg", "Belege")} netto</p>
                   <p className="num text-right font-medium">{formatMoney(finance.actualExpenseCents)}</p>
                 </li>
+                {passThroughCents > 0 && <li className="pb-1 text-xs text-ink-mute">Davon {formatMoney(passThroughCents)} ausgelegtes Werbebudget – durchlaufend, kein Aufwand des Auftrags.</li>}
               </ul>
             )}
           </Section>
