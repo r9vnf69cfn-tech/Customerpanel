@@ -6,6 +6,7 @@ import { ActionButton, ActionForm, Field, SubmitButton, TextArea } from "@/compo
 import { Icon } from "@/components/ui/icons";
 import { Fact, PageHeader, Section, State } from "@/components/ui/page";
 import { companyScope, orderScope } from "@/lib/access";
+import { redactText } from "@/lib/activity-view";
 import { clock, formatDay, formatDayLong, isoDay, parseDay, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { formatDuration } from "@/lib/money";
@@ -207,10 +208,10 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
                         <p className="[overflow-wrap:anywhere]">
                           {href ? (
                             <Link href={href} className="underline decoration-line-strong underline-offset-2 hover:decoration-ink">
-                              {outcome.text}
+                              {redactText(user, outcome.text)}
                             </Link>
                           ) : (
-                            outcome.text
+                            redactText(user, outcome.text)
                           )}
                         </p>
                         {(outcome.assigneeName || outcome.dueDate) && <p className="text-xs text-ink-mute">{[outcome.assigneeName, outcome.dueDate ? `bis ${formatDay(parseDay(outcome.dueDate)!)}` : null].filter(Boolean).join(" · ")}</p>}

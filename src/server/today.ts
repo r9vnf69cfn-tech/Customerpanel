@@ -1,5 +1,6 @@
 import "server-only";
 import { companyScope, orderScope } from "@/lib/access";
+import { redactText } from "@/lib/activity-view";
 import { addDays, clock, daysBetween, formatDayShort, isoDay, relativeDay, toDay, today as todayFn, zonedInstant } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
@@ -294,7 +295,7 @@ export async function loadToday(user: SessionUser, options: { scope?: TodayScope
       kind: "COMMITMENT",
       day: c.dueDate!,
       time: null,
-      title: c.title,
+      title: redactText(user, c.title),
       context: orderLabel(c.orderId) ?? (c.company ? { label: c.company.name, href: `/kunden/${c.company.id}` } : null),
       href: c.orderId ? `/auftraege/${c.orderId}/verlauf` : c.company ? `/kunden/${c.company.id}` : "/heute",
       overdue: c.dueDate! < today,

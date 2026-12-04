@@ -6,6 +6,7 @@ import { ActionButton, ActionForm, CheckField, Field, SubmitButton } from "@/com
 import { Icon } from "@/components/ui/icons";
 import { State } from "@/components/ui/page";
 import { companyScope, orderScope } from "@/lib/access";
+import { redactText } from "@/lib/activity-view";
 import { clock, formatDay, formatDayLong, isoDay, parseDay, relativeDay, toDay, today as todayFn } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { DELIVERABLE_STATUS } from "@/lib/labels";
@@ -169,7 +170,7 @@ export default async function MeetingModePage({ params }: { params: Promise<{ id
                   <ul className="border-t border-line">
                     {commitments.map((c) => (
                       <li key={c.id} className="border-b border-line py-2">
-                        <p className="[overflow-wrap:anywhere]">{c.title}</p>
+                        <p className="[overflow-wrap:anywhere]">{redactText(user, c.title)}</p>
                         <p className={`text-xs ${c.dueDate && c.dueDate < today ? "font-medium text-red" : "text-ink-mute"}`}>
                           {[c.dueDate ? relativeDay(c.dueDate, today) : "ohne Termin", c.ownerUserId ? names.get(c.ownerUserId) : null].filter(Boolean).join(" · ")}
                         </p>
@@ -186,7 +187,7 @@ export default async function MeetingModePage({ params }: { params: Promise<{ id
                   <ul className="border-t border-line">
                     {decisions.map((d) => (
                       <li key={d.id} className="border-b border-line py-2">
-                        <p className="[overflow-wrap:anywhere]">{d.title}</p>
+                        <p className="[overflow-wrap:anywhere]">{redactText(user, d.title)}</p>
                         <p className="text-xs text-ink-mute">
                           <span className="num">{formatDay(toDay(d.occurredAt))}</span>
                           {d.authorLabel ? ` · ${d.authorLabel}` : ""}

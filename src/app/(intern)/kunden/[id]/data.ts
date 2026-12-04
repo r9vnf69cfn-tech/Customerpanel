@@ -2,6 +2,7 @@ import "server-only";
 import { notFound } from "next/navigation";
 import { cache } from "react";
 import { companyScope, orderScope } from "@/lib/access";
+import { redactEntries } from "@/lib/activity-view";
 import { today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
@@ -130,27 +131,11 @@ export async function activityWhere(companyId: string) {
   return perms.full ? { OR: [{ companyId, orderId: null }, { orderId: { in: orderIds } }] } : { orderId: { in: orderIds } };
 }
 
-const AMOUNT = /(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?\s?(?:€|EUR\b)/;
-const AMOUNTS = new RegExp(AMOUNT.source, "g");
-
 /**
  * Verlaufseinträge so, wie der Benutzer sie sehen darf. Ohne Einblick in Finanzen bleibt der
- * Vorgang sichtbar, Beträge nicht: Der Text zu Rechnungen und Angeboten entfällt, einzelne
- * Beträge in Notizen werden ausgelassen. Links in Bereiche ohne Zugriff entfallen.
+ * Vorgang sichtbar, Beträge nicht (gemeinsame Regel in `@/lib/activity-view`).
  */
 export async function forViewer<T extends { title: string; body: string; linkUrl: string | null; linkLabel: string | null }>(companyId: string, items: T[]): Promise<T[]> {
   const { user } = await loadCompanyFile(companyId);
-  const amounts = hasPermission(user, "finance.view");
-  const sales = hasPermission(user, "sales.view");
-  if (amounts && sales) return items;
-  return items.map((item) => {
-    const area = item.linkUrl?.startsWith("/finanzen") ? "finance" : item.linkUrl?.startsWith("/vertrieb") ? "sales" : null;
-    const blocked = (area === "finance" && !amounts) || (area === "sales" && !sales);
-    let { title, body } = item;
-    if (!amounts) {
-      title = title.replace(AMOUNTS, "(Betrag)");
-      body = area && AMOUNT.test(body) ? "" : body.replace(AMOUNTS, "(Betrag)");
-    }
-    return { ...item, title, body, linkUrl: blocked ? null : item.linkUrl, linkLabel: blocked ? null : item.linkLabel };
-  });
+  return redactEntries(user, items);
 }

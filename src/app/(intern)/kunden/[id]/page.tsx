@@ -5,6 +5,7 @@ import { Icon } from "@/components/ui/icons";
 import { EmptyState, Money, Section, State } from "@/components/ui/page";
 import { ActivityFeed, type FeedItem } from "@/components/ui/timeline";
 import { WaitingList } from "@/components/ui/waiting";
+import { redactText } from "@/lib/activity-view";
 import { clock, day, formatDay, formatDayShort, formatDayWeekday, relativeDay, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { plural } from "@/lib/format";
@@ -161,7 +162,7 @@ export default async function CompanyOverviewPage({ params }: { params: Promise<
                 return (
                   <li key={item.id} className="grid grid-cols-[minmax(0,1fr)_auto] items-center gap-x-4 border-b border-line py-2.5">
                     <div className="min-w-0">
-                      <p className="text-base text-ink [overflow-wrap:anywhere]">{item.title}</p>
+                      <p className="text-base text-ink [overflow-wrap:anywhere]">{item.authorUserId === user.id ? item.title : redactText(user, item.title)}</p>
                       <p className="text-sm text-ink-mute">
                         {item.dueDate ? (
                           <span className={`num ${late ? "font-medium text-red" : ""}`}>

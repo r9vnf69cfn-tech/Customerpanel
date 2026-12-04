@@ -3,6 +3,7 @@ import { FilterBar, FilterReset, FilterSelect } from "@/components/ui/filter-bar
 import { ActionButton } from "@/components/ui/form";
 import { Icon } from "@/components/ui/icons";
 import { EmptyState, PageHeader, Pagination } from "@/components/ui/page";
+import { redactText } from "@/lib/activity-view";
 import { clock, formatDayLong, isoDay, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hrefWith, pageParam, param, type RawParams } from "@/lib/params";
@@ -74,10 +75,10 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
                       <span className="label hidden pt-0.5 sm:block">{NOTIFICATION_TYPE_LABELS[entry.type] ?? entry.type}</span>
                       <div className="min-w-0">
                         <ActionButton action={openNotificationAction} fields={{ id: entry.id }} className={`block w-full text-left text-base hover:underline [overflow-wrap:anywhere] ${isUnread ? "font-semibold text-ink" : "text-ink-soft"}`}>
-                          {entry.title}
+                          {redactText(user, entry.title)}
                           {isUnread && <span className="sr-only"> (ungelesen)</span>}
                         </ActionButton>
-                        {entry.body && <p className="prose-plain mt-0.5 line-clamp-2 text-sm text-ink-mute">{entry.body}</p>}
+                        {entry.body && <p className="prose-plain mt-0.5 line-clamp-2 text-sm text-ink-mute">{redactText(user, entry.body)}</p>}
                         <p className="mt-0.5 text-xs text-ink-mute">
                           <span className="sm:hidden">{NOTIFICATION_TYPE_LABELS[entry.type] ?? entry.type} · </span>
                           <span className="num">{clock(entry.updatedAt)}</span>

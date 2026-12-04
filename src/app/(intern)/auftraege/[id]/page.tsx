@@ -6,6 +6,7 @@ import { Money, Section, State } from "@/components/ui/page";
 import { Person } from "@/components/ui/person";
 import { ActivityFeed } from "@/components/ui/timeline";
 import { WaitingList } from "@/components/ui/waiting";
+import { redactEntries } from "@/lib/activity-view";
 import { daysBetween, formatDay, formatDayWeekday, relativeDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { plural } from "@/lib/format";
@@ -22,7 +23,7 @@ const APPROVED = ["APPROVED", "DELIVERED"];
 
 export default async function OrderOverviewPage({ params }: { params: Promise<{ id: string }> }) {
   const { id } = await params;
-  const { order, perms, today } = await loadOrderFile(id);
+  const { user, order, perms, today } = await loadOrderFile(id);
   const base = `/auftraege/${order.id}`;
   const [blockers, deliverables, readiness, activities, finance, contactNames] = await Promise.all([
     loadOrderBlockers(id),
@@ -238,7 +239,7 @@ export default async function OrderOverviewPage({ params }: { params: Promise<{ 
             </Dialog>
           }
         >
-          <ActivityFeed items={activities} compact empty="In diesem Auftrag ist noch nichts festgehalten." />
+          <ActivityFeed items={redactEntries(user, activities)} compact empty="In diesem Auftrag ist noch nichts festgehalten." />
           {activities.length > 0 && (
             <p className="mt-3">
               <Link href={`${base}/verlauf`} className="link text-sm">

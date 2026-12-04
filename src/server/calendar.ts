@@ -1,5 +1,6 @@
 import "server-only";
 import { companyScope, orderScope } from "@/lib/access";
+import { redactText } from "@/lib/activity-view";
 import { clock, isoDay, toDay, zonedInstant } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
@@ -192,7 +193,7 @@ export async function loadCalendar(user: SessionUser, opts: CalendarOptions): Pr
       key: `zusage-${c.id}`,
       kind: "COMMITMENT",
       day: c.dueDate!,
-      title: c.title,
+      title: redactText(user, c.title),
       context: [c.order?.number, c.company?.name].filter(Boolean).join(" · ") || null,
       href: c.orderId ? `/auftraege/${c.orderId}/verlauf#eintrag-${c.id}` : c.companyId ? `/kunden/${c.companyId}/verlauf` : null,
       done: !!c.doneAt,

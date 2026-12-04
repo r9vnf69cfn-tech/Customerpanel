@@ -1,4 +1,5 @@
 import "server-only";
+import { redactText } from "@/lib/activity-view";
 import { orderScope } from "@/lib/access";
 import { addDays, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
@@ -87,8 +88,8 @@ export async function loadCover(viewer: SessionUser, personId: string, range: { 
       company: order.company.name,
       role: order.leadUserId === personId ? "verantwortlich" : (order.members[0]?.role ?? "Aufgaben im Auftrag"),
       nextStep: order.nextStep ? { text: order.nextStep, due: order.nextStepDue, owner: order.nextStepOwnerId ? (ownerName.get(order.nextStepOwnerId) ?? null) : null } : null,
-      lastEntry: last ? { title: last.title, excerpt: excerpt(last.body), at: toDay(last.occurredAt), author: last.authorLabel } : null,
-      commitments: commitments.filter((c) => c.orderId === order.id).slice(0, 3).map((c) => ({ id: c.id, title: c.title, due: c.dueDate!, owner: c.ownerUserId ? (ownerName.get(c.ownerUserId) ?? null) : null, overdue: c.dueDate! < today })),
+      lastEntry: last ? { title: redactText(viewer, last.title), excerpt: excerpt(redactText(viewer, last.body)), at: toDay(last.occurredAt), author: last.authorLabel } : null,
+      commitments: commitments.filter((c) => c.orderId === order.id).slice(0, 3).map((c) => ({ id: c.id, title: redactText(viewer, c.title), due: c.dueDate!, owner: c.ownerUserId ? (ownerName.get(c.ownerUserId) ?? null) : null, overdue: c.dueDate! < today })),
       contact: main ? { name: `${main.contact.firstName} ${main.contact.lastName}`, role: main.roleLabel, phone: main.contact.phone ?? main.contact.mobile, email: main.contact.email } : null,
       risks: causes.slice(0, 4).map((b) => ({ sentence: blockerSentence(b), since: b.since, href: b.href, waitingOn: b.waitingOn })),
       nextMilestone: milestone ? { title: milestone.title, date: milestone.plannedDate!, late: milestone.plannedDate! < today } : null,

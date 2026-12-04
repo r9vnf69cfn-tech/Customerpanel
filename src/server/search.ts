@@ -1,5 +1,6 @@
 import "server-only";
 import { companyScope, orderScope } from "@/lib/access";
+import { redactText } from "@/lib/activity-view";
 import { formatDay, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { ORDER_STATUS } from "@/lib/labels";
@@ -105,7 +106,7 @@ export async function searchAll(user: SessionUser, rawQuery: string, limit = 5):
     group("angebote", "Angebote", quoteRows, (o) => ({ id: o.id, title: o.title, sub: `${o.number} · ${o.company.name}`, href: `/vertrieb/angebote/${o.id}` })),
     group("rechnungen", "Rechnungen", invoiceRows, (i) => ({ id: i.id, title: i.number ?? "Rechnung", sub: `${i.company.name} · ${formatDay(i.issueDate)} · ${formatMoney(i.grossCents)}`, href: `/finanzen/rechnungen/${i.id}` })),
     group("dateien", "Dateien", fileRows, (f) => ({ id: f.id, title: f.originalName, sub: [f.order?.number, f.company?.name, formatDay(toDay(f.createdAt))].filter(Boolean).join(" · "), href: f.orderId ? `/auftraege/${f.orderId}/dateien` : f.company ? `/kunden/${f.company.id}` : `/api/dateien/${f.id}` })),
-    group("entscheidungen", "Entscheidungen", decisionRows, (d) => ({ id: d.id, title: d.title, sub: [d.order?.number, d.company?.name, formatDay(toDay(d.occurredAt))].filter(Boolean).join(" · "), href: d.orderId ? `/auftraege/${d.orderId}/verlauf` : d.company ? `/kunden/${d.company.id}/verlauf` : "/heute" })),
+    group("entscheidungen", "Entscheidungen", decisionRows, (d) => ({ id: d.id, title: redactText(user, d.title), sub: [d.order?.number, d.company?.name, formatDay(toDay(d.occurredAt))].filter(Boolean).join(" · "), href: d.orderId ? `/auftraege/${d.orderId}/verlauf` : d.company ? `/kunden/${d.company.id}/verlauf` : "/heute" })),
   ];
   return groups.filter((g) => g.hits.length > 0);
 }
