@@ -321,10 +321,15 @@ export async function checkContingent(periodId: string, now: Date) {
   const agency = await loadAgency();
   const usage = await periodUsage(db, periodId, now);
   if (usage.usedPct === null) return usage;
-  if (usage.usedPct >= agency.reminderRules.contingentWarnPct || usage.overrunExpected) {
+  // Die Warnschwelle steht in der Regel „Kontingent fast erschöpft“; ohne Regel gilt die Agentureinstellung.
+  const rule = await db.automationRule.findUnique({ where: { key: "contingent_low" }, select: { conditions: true } });
+  const stored = rule?.conditions && typeof rule.conditions === "object" ? Number((rule.conditions as Record<string, unknown>).thresholdPct) : NaN;
+  const threshold = Number.isFinite(stored) && stored > 0 ? stored : agency.reminderRules.contingentWarnPct;
+  if (usage.usedPct >= threshold || usage.overrunExpected) {
     const period = await db.contractPeriod.findUnique({ where: { id: periodId }, include: { contract: true } });
     if (period) {
-      await emitEvent("contingent.threshold", { entityType: "ContractPeriod", entityId: periodId, orderId: period.contract.orderId, companyId: period.contract.companyId, data: { usedPct: usage.usedPct } });
+      // Je Zeitraum höchstens eine Warnung und eine Meldung „erschöpft“.
+      await emitEvent("contingent.threshold", { entityType: "ContractPeriod", entityId: periodId, orderId: period.contract.orderId, companyId: period.contract.companyId, data: { usedPct: usage.usedPct, dedupe: usage.usedPct >= 100 ? "erschoepft" : "warnung" } });
     }
   }
   return usage;
