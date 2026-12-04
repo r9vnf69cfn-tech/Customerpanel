@@ -1,6 +1,7 @@
 import { beforeAll, describe, expect, it } from "vitest";
 import type { RoleKey } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
+import { logActivity } from "@/server/activity";
 import { setOrderMember } from "@/server/order-admin";
 import { searchAll } from "@/server/search";
 import type { BaseData } from "../prisma/seed/base";
@@ -37,6 +38,16 @@ describe("Globale Suche", () => {
     expect(ids(await searchAll(owner, "marlene hofstetter"), "kontakte")).toEqual([main.customer.contacts.owner.id]);
     const second = await searchAll(owner, "Morgenrot");
     expect(ids(second, "kunden")).toEqual([other.company.id]);
+  });
+
+  it("findet Entscheidungen aus Aufträgen auch mit vollem Zugriff", async () => {
+    // Ein leerer Zugriffsfilter (voller Zugriff) darf in der ODER-Verknüpfung nicht als „nie“ zählen.
+    await logActivity({ type: "DECISION", title: "Startseite ohne Bildlauf", body: "Entschieden im Kickoff.", orderId: main.orderId, authorUserId: base.users.lead.id, authorLabel: "Jonas Meier" });
+    await logActivity({ type: "DECISION", title: "Bildlauf nur auf der Referenzseite", companyId: main.customer.company.id, authorUserId: base.users.lead.id, authorLabel: "Jonas Meier" });
+    const groups = await searchAll(sessionUser("owner", "OWNER"), "Bildlauf");
+    expect(groups.find((g) => g.key === "entscheidungen")?.hits).toHaveLength(2);
+    // Ohne Zugriff auf den Auftrag bleibt beides verborgen.
+    expect(await searchAll(sessionUser("freelancer", "FREELANCER"), "Bildlauf")).toEqual([]);
   });
 
   it("zeigt freien Mitarbeitenden nichts außerhalb ihres Auftrags", async () => {

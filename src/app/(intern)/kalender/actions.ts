@@ -7,9 +7,10 @@ import { today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hasPermission } from "@/lib/permissions";
 import { actionUser, type SessionUser } from "@/lib/session";
-import { zBool, zDay, zHours, zId, zInt, zLines, zOptionalId, zOptionalText, zStringList, zText } from "@/lib/validation";
+import { zBool, zDay, zHours, zId, zInt, zLines, zOptionalDay, zOptionalId, zOptionalText, zStringList, zText } from "@/lib/validation";
 import { ABSENCE_KINDS, addAbsence, removeAbsence, removeReservation, reserveCapacity } from "@/server/capacity";
-import { cancelMeeting, createMeeting, updateMeeting } from "@/server/meetings";
+import { discardClientUpdate, publishClientUpdate, saveClientUpdate } from "@/server/client-updates";
+import { addAgendaPoint, addOutcome, cancelMeeting, concludeMeeting, createMeeting, parseParticipants, prepareMeetingUpdate, removeOutcome, setAgendaPointDone, updateMeeting, updateProtocol } from "@/server/meetings";
 import { updateTask } from "@/server/tasks";
 
 const zTime = z.string({ error: "Bitte eine Uhrzeit angeben." }).trim().regex(/^([01]\d|2[0-3]):[0-5]\d$/, "Bitte eine Uhrzeit angeben, zum Beispiel 10:00.");
@@ -30,7 +31,7 @@ async function resolveTarget(user: SessionUser, target: string | undefined): Pro
 /** Besprechung laden, wenn der Benutzer sie ändern darf: Verantwortliche Person oder Auftragsführung. */
 async function editableMeeting(user: SessionUser, meetingId: string) {
   const meeting = await db.meeting.findFirst({
-    where: { id: meetingId, OR: [{ order: orderScope(user) }, { orderId: null, company: companyScope(user) }, { ownerUserId: user.id }] },
+    where: { id: meetingId, OR: [{ order: { is: orderScope(user) } }, { orderId: null, company: { is: companyScope(user) } }, { ownerUserId: user.id }] },
     select: { id: true, ownerUserId: true, orderId: true },
   });
   if (!meeting) throw new ActionError("Die Besprechung wurde nicht gefunden.");
@@ -75,6 +76,103 @@ export const cancelMeetingAction = formAction(z.object({ meetingId: zId, reason:
   const meeting = await editableMeeting(user, data.meetingId);
   await cancelMeeting(meeting.id, data.reason ?? "", { userId: user.id, label: user.name });
   return { message: "Besprechung abgesagt.", redirectTo: "/kalender" };
+});
+
+// ── Besprechungsmodus ──────────────────────────────────────────────────────
+
+/** Führen darf, wer die Besprechung sehen kann und verantwortlich ist, teilnimmt oder Aufträge führt. */
+async function runnableMeeting(user: SessionUser, meetingId: string) {
+  const meeting = await db.meeting.findFirst({
+    where: { id: meetingId, OR: [{ order: { is: orderScope(user) } }, { orderId: null, company: { is: companyScope(user) } }, { ownerUserId: user.id }] },
+    select: { id: true, ownerUserId: true, orderId: true, participants: true },
+  });
+  if (!meeting) throw new ActionError("Die Besprechung wurde nicht gefunden.");
+  const takesPart = parseParticipants(meeting.participants).some((p) => p.userId === user.id);
+  if (meeting.ownerUserId !== user.id && !takesPart && !hasPermission(user, "orders.manage")) throw new ActionError("Diese Besprechung führen die Teilnehmenden oder die Projektleitung.");
+  return meeting;
+}
+
+export const toggleAgendaPointAction = formAction(z.object({ meetingId: zId, index: zInt(0, 100), done: zBool }), async (data) => {
+  const user = await actionUser();
+  const meeting = await runnableMeeting(user, data.meetingId);
+  await setAgendaPointDone(meeting.id, data.index, data.done);
+  return {};
+});
+
+export const addAgendaPointAction = formAction(z.object({ meetingId: zId, title: zText(160, "Bitte den Gesprächspunkt benennen.") }), async (data) => {
+  const user = await actionUser();
+  const meeting = await runnableMeeting(user, data.meetingId);
+  await addAgendaPoint(meeting.id, data.title);
+  return {};
+});
+
+export const addOutcomeAction = formAction(
+  z.object({ meetingId: zId, kind: z.enum(["DECISION", "TASK", "COMMITMENT", "NOTE"]), text: zText(500, "Bitte das Ergebnis in einem Satz festhalten."), topic: zOptionalText(160), assigneeId: zOptionalId, dueDate: zOptionalDay }),
+  async (data) => {
+    const user = await actionUser();
+    const meeting = await runnableMeeting(user, data.meetingId);
+    await addOutcome(meeting.id, { kind: data.kind, text: data.text, topic: data.topic || null, assigneeId: data.assigneeId, dueDate: data.dueDate });
+    return {};
+  },
+);
+
+export const removeOutcomeAction = formAction(z.object({ meetingId: zId, outcomeId: zText(64) }), async (data) => {
+  const user = await actionUser();
+  const meeting = await runnableMeeting(user, data.meetingId);
+  await removeOutcome(meeting.id, data.outcomeId);
+  return {};
+});
+
+export const concludeMeetingAction = formAction(z.object({ meetingId: zId, clientUpdate: zBool }), async (data) => {
+  const user = await actionUser();
+  const meeting = await runnableMeeting(user, data.meetingId);
+  const result = await concludeMeeting(meeting.id, { clientUpdate: data.clientUpdate }, { userId: user.id, label: user.name });
+  return { message: result.fresh ? "Besprechung abgeschlossen. Das Protokoll können Sie jetzt bearbeiten." : "Die Besprechung war bereits abgeschlossen.", redirectTo: `/kalender/termin/${meeting.id}` };
+});
+
+export const updateProtocolAction = formAction(z.object({ meetingId: zId, protocol: zText(20000, "Das Protokoll darf nicht leer sein.") }), async (data) => {
+  const user = await actionUser();
+  const meeting = await runnableMeeting(user, data.meetingId);
+  await updateProtocol(meeting.id, data.protocol, { userId: user.id, label: user.name });
+  return { message: "Protokoll gespeichert." };
+});
+
+export const prepareMeetingUpdateAction = formAction(z.object({ meetingId: zId }), async (data) => {
+  const user = await actionUser();
+  const meeting = await runnableMeeting(user, data.meetingId);
+  await prepareMeetingUpdate(meeting.id, { userId: user.id, label: user.name });
+  return { message: "Entwurf des Kundenupdates angelegt." };
+});
+
+/** Kundenupdate laden, wenn der Benutzer den Auftrag sieht und Entwürfe bearbeiten darf. */
+async function editableUpdate(user: SessionUser, updateId: string) {
+  const update = await db.clientUpdate.findUnique({ where: { id: updateId }, select: { id: true, orderId: true } });
+  if (!update) throw new ActionError("Das Update wurde nicht gefunden.");
+  await assertOrderAccess(user, update.orderId);
+  if (!hasPermission(user, "orders.manage") && !hasPermission(user, "portal.publish")) throw new ActionError("Kundenupdates bearbeitet die Projektleitung.");
+  return update;
+}
+
+export const saveClientUpdateAction = formAction(z.object({ updateId: zId, title: zText(200, "Bitte einen Titel angeben."), body: zText(10000, "Bitte einen Text angeben.") }), async (data) => {
+  const user = await actionUser();
+  const update = await editableUpdate(user, data.updateId);
+  await saveClientUpdate(update.id, { title: data.title, body: data.body }, { userId: user.id, label: user.name });
+  return { message: "Entwurf gespeichert." };
+});
+
+/** Veröffentlichen ist eine bewusste Handlung mit eigenem Recht. */
+export const publishClientUpdateAction = formAction(z.object({ updateId: zId }), async (data) => {
+  const user = await actionUser("portal.publish");
+  const update = await editableUpdate(user, data.updateId);
+  await publishClientUpdate(update.id, { userId: user.id, label: user.name });
+  return { message: "Kundenupdate veröffentlicht. Der Kunde sieht es im Portal und erhält einen Hinweis per E-Mail." };
+});
+
+export const discardClientUpdateAction = formAction(z.object({ updateId: zId }), async (data) => {
+  const user = await actionUser();
+  const update = await editableUpdate(user, data.updateId);
+  await discardClientUpdate(update.id, { userId: user.id, label: user.name });
+  return { message: "Entwurf verworfen." };
 });
 
 // ── Abwesenheiten und reservierte Zeit ─────────────────────────────────────

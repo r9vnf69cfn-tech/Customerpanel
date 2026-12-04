@@ -10,6 +10,8 @@ import { parseParticipants } from "@/server/meetings";
 // Kalender der Agentur: Termine aus den Vorgängen, nicht neu gepflegt. Jede Art wird mit dem
 // Zugriffsfilter ihres Bereichs geladen; Finanztermine nur mit Finanzrecht, Wiedervorlagen nur
 // mit Vertriebsrecht.
+// In ODER-Verknüpfungen steht der Zugriffsfilter als `{ order: { is: … } }`: ein leerer Filter
+// (voller Zugriff) zählt bei Prisma innerhalb von `OR` sonst als „trifft nie zu“.
 
 export const CALENDAR_KINDS = {
   MEETING: "Besprechungen",
@@ -83,7 +85,7 @@ export async function loadCalendar(user: SessionUser, opts: CalendarOptions): Pr
           where: {
             scheduledAt: { gte: fromInstant, lte: toInstant },
             status: { not: "CANCELLED" },
-            AND: [{ OR: [{ order: scope }, { orderId: null, company: companies }, { ownerUserId: user.id }] }, ...(mine ? [{ OR: [{ ownerUserId: user.id }, { order: mineOrders }] }] : [])],
+            AND: [{ OR: [{ order: { is: scope } }, { orderId: null, company: { is: companies } }, { ownerUserId: user.id }] }, ...(mine ? [{ OR: [{ ownerUserId: user.id }, { order: { is: mineOrders } }] }] : [])],
           },
           orderBy: { scheduledAt: "asc" },
           select: { id: true, title: true, scheduledAt: true, durationMinutes: true, status: true, location: true, participants: true, ownerUserId: true, orderId: true, order: { select: { number: true } }, company: { select: { name: true } } },
@@ -101,7 +103,7 @@ export async function loadCalendar(user: SessionUser, opts: CalendarOptions): Pr
           where: {
             dueDate: { gte: from, lte: to },
             status: { not: "CANCELLED" },
-            ...(mine ? { assigneeId: user.id } : { OR: [{ order: scope }, { orderId: null, ...(seesTeam || hasPermission(user, "tasks.manage") ? {} : { assigneeId: user.id }) }] }),
+            ...(mine ? { assigneeId: user.id } : { OR: [{ order: { is: scope } }, { orderId: null, ...(seesTeam || hasPermission(user, "tasks.manage") ? {} : { assigneeId: user.id }) }] }),
           },
           orderBy: [{ dueDate: "asc" }, { title: "asc" }],
           take: 600,
@@ -110,7 +112,7 @@ export async function loadCalendar(user: SessionUser, opts: CalendarOptions): Pr
       : none,
     want("COMMITMENT")
       ? db.activity.findMany({
-          where: { type: "COMMITMENT", dueDate: { gte: from, lte: to }, ...(mine ? { ownerUserId: user.id } : { OR: [{ order: scope }, { orderId: null, company: companies }, { ownerUserId: user.id }] }) },
+          where: { type: "COMMITMENT", dueDate: { gte: from, lte: to }, ...(mine ? { ownerUserId: user.id } : { OR: [{ order: { is: scope } }, { orderId: null, company: { is: companies } }, { ownerUserId: user.id }] }) },
           orderBy: { dueDate: "asc" },
           select: { id: true, title: true, dueDate: true, doneAt: true, orderId: true, companyId: true, ownerUserId: true, order: { select: { number: true } }, company: { select: { name: true } } },
         })

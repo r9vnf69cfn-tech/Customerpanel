@@ -45,7 +45,7 @@ export async function searchAll(user: SessionUser, rawQuery: string, limit = 5):
     deletedAt: null,
     originalName: contains,
     category: { notIn: [...FINANCE_FILES, "AGENCY_LOGO", ...(sales || finance ? [] : ["QUOTE_PDF"])] },
-    OR: [{ order: orders }, { orderId: null, company: companies }],
+    OR: [{ order: { is: orders } }, { orderId: null, company: { is: companies } }],
   };
 
   const [companyRows, contactRows, orderRows, quoteRows, invoiceRows, fileRows, decisionRows] = await Promise.all([
@@ -90,7 +90,7 @@ export async function searchAll(user: SessionUser, rawQuery: string, limit = 5):
       select: { id: true, originalName: true, createdAt: true, orderId: true, order: { select: { number: true } }, company: { select: { id: true, name: true } } },
     }),
     db.activity.findMany({
-      where: { type: "DECISION", AND: [{ OR: [{ title: contains }, { body: contains }] }, { OR: [{ order: orders }, { orderId: null, company: companies }] }] },
+      where: { type: "DECISION", AND: [{ OR: [{ title: contains }, { body: contains }] }, { OR: [{ order: { is: orders } }, { orderId: null, company: { is: companies } }] }] },
       orderBy: { occurredAt: "desc" },
       take,
       select: { id: true, title: true, occurredAt: true, orderId: true, order: { select: { number: true } }, company: { select: { id: true, name: true } } },

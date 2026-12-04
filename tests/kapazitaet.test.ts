@@ -207,6 +207,16 @@ describe("Besprechungen im Kalender", () => {
 
     const all = (kinds: ReturnType<typeof calendarKindsFor>) => ({ ...range, kinds });
     expect((await loadCalendar(owner, all(calendarKindsFor(owner)))).some((e) => e.meetingId === meeting.id)).toBe(true);
+    // Voller Zugriff ohne eigene Beteiligung: Die Projektleitung sieht den Termin der Inhaberin im Team,
+    // samt Aufgaben und Zusagen des Auftrags – aber nicht unter „Meine Termine“.
+    const lead = sessionUser("lead", "PROJECT_LEAD");
+    await db.order.update({ where: { id: main.orderId }, data: { leadUserId: base.users.owner.id } });
+    await db.orderMember.deleteMany({ where: { orderId: main.orderId, userId: lead.id } });
+    const team = await loadCalendar(lead, all(calendarKindsFor(lead)));
+    expect(team.some((e) => e.meetingId === meeting.id)).toBe(true);
+    expect(team.some((e) => e.kind === "TASK" && e.title === "Formular einbauen")).toBe(true);
+    const mine = await loadCalendar(lead, { ...all(calendarKindsFor(lead)), mine: true });
+    expect(mine.some((e) => e.meetingId === meeting.id)).toBe(false);
     // Wer nicht zum Auftrag gehört, sieht weder die Besprechung noch Meilensteine oder Aufgaben daraus.
     const foreign = await loadCalendar(outsider, all(calendarKindsFor(outsider)));
     expect(foreign.some((e) => e.meetingId === meeting.id)).toBe(false);
