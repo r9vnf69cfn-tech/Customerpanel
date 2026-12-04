@@ -56,6 +56,8 @@ export function LoginForm({ demoAccounts }: { demoAccounts: DemoAccount[] }) {
       } else if ((result.data as { twoFactorRedirect?: boolean } | null)?.twoFactorRedirect) {
         setStep("code");
       } else {
+        // Bewusst als vollständiger Seitenwechsel: Der Rahmen wird mit der neuen Sitzung frisch geladen.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.assign("/");
         return;
       }
@@ -80,6 +82,8 @@ export function LoginForm({ demoAccounts }: { demoAccounts: DemoAccount[] }) {
       if (result.error) {
         setError(describe(result.error.code, "Der Code konnte nicht geprüft werden."));
       } else {
+        // Bewusst als vollständiger Seitenwechsel: Der Rahmen wird mit der neuen Sitzung frisch geladen.
+        // eslint-disable-next-line @next/next/no-location-assign-relative-destination
         window.location.assign("/");
         return;
       }

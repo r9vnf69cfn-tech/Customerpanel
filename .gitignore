@@ -1,5 +1,6 @@
 node_modules/
 .next/
+.next-*/
 out/
 coverage/
 next-env.d.ts
@@ -12,6 +13,7 @@ src/generated/
 # Privater Dateispeicher und Sicherungen (niemals einchecken)
 storage/*
 !storage/.gitkeep
+storage-*/
 backups/
 # Testartefakte
 e2e/.artifacts/

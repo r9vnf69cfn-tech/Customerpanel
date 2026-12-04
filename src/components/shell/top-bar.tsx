@@ -38,6 +38,8 @@ export function TopBar({ identity, main, more, user, unread, testMode, tools }: 
 
   const signOut = async () => {
     await authClient.signOut();
+    // Bewusst als vollständiger Seitenwechsel: Der Rahmen wird mit der neuen Sitzung frisch geladen.
+    // eslint-disable-next-line @next/next/no-location-assign-relative-destination
     window.location.assign("/anmelden");
   };
 

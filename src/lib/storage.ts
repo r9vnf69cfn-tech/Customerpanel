@@ -182,8 +182,4 @@ export function sanitizeFileName(name: string): string {
   return cleaned.slice(0, 180) || "datei";
 }
 
-export function formatFileSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 * 1024) return `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 0 }).format(bytes / 1024)} KB`;
-  return `${new Intl.NumberFormat("de-DE", { maximumFractionDigits: 1 }).format(bytes / 1024 / 1024)} MB`;
-}
+export { formatFileSize } from "@/lib/format";

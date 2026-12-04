@@ -1,6 +1,6 @@
 import "server-only";
 import { audit } from "@/lib/audit";
-import { addBusinessDays, addDays, addMonths, formatDay, isoDay, nextBusinessDay, startOfMonth } from "@/lib/dates";
+import { addBusinessDays, addDays, addMonths, isoDay, nextBusinessDay, startOfMonth } from "@/lib/dates";
 import { db, type Db, type Tx } from "@/lib/db";
 import { formatQuantity, lineNet, splitByShares } from "@/lib/money";
 import { nextNumber } from "@/lib/numbering";
@@ -409,11 +409,14 @@ export async function buildOrderPlan(client: Db, input: OrderPlanInput): Promise
     .filter((i) => i.costKind !== "MEDIA_BUDGET")
     .map((i) => {
       const pages = i.deliverables2.filter((d) => d.kind === "PAGE").length;
-      if (i.billing === "MONTHLY") return `${i.title} (monatlich)`;
-      if (pages > 0) return `${i.title} mit ${pages} Unterseiten`;
-      return i.quantityMilli !== 1000 ? `${formatQuantity(i.quantityMilli)} × ${i.title}` : i.title;
+      if (i.billing === "MONTHLY") return `${i.title}, monatlich`;
+      const revisions = i.includedRevisions > 0 ? ` (${i.includedRevisions} Korrekturrunde${i.includedRevisions === 1 ? "" : "n"} inklusive)` : "";
+      // Nennt der Leistungsname die Seitenzahl schon, wird sie nicht wiederholt.
+      if (pages > 0 && !/seite/i.test(i.title)) return `${i.title} mit ${pages} Seiten${revisions}`;
+      return `${i.quantityMilli !== 1000 ? `${formatQuantity(i.quantityMilli)} × ` : ""}${i.title}${revisions}`;
     });
-  const promisedOutcome = outcomeParts.join(" · ") + (targetDate ? ` – Fertigstellung bis ${formatDay(targetDate)}` : "");
+  // Der Zieltermin steht eigenständig im Auftrag und wandert bei Terminverschiebungen mit.
+  const promisedOutcome = outcomeParts.join(" · ");
 
   return {
     kind,

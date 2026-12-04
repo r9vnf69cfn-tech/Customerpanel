@@ -380,7 +380,8 @@ export async function checkMaterial(input: { materialRequestId: string; result: 
   if (input.result !== "CHECKED" && !input.note?.trim()) throw new ActionError("Bitte beschreiben Sie kurz, was am Material nicht passt – der Kunde sieht diesen Hinweis.", { note: "Hinweis für den Kunden fehlt." });
   await db.materialRequest.update({
     where: { id: material.id },
-    data: { status: input.result, statusNote: input.note ?? null, checkedAt: input.result === "CHECKED" ? new Date() : null, checkedById: input.result === "CHECKED" ? actor.userId : null },
+    // Der Zeitpunkt der Prüfung gilt für jedes Ergebnis: Ab hier wartet die Agentur auf Ersatz.
+    data: { status: input.result, statusNote: input.note ?? null, checkedAt: new Date(), checkedById: actor.userId },
   });
   const resolved = await reevaluateBlockers(db, material.orderId);
   if (input.result === "CHECKED") {

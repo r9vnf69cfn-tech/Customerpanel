@@ -20,6 +20,8 @@ export default function GlobalError({ error, reset }: { error: Error & { digest?
         <button type="button" className="btn btn-primary" onClick={reset}>
           Erneut versuchen
         </button>
+        {/* Nach einem Fehler bewusst vollständig neu laden statt innerhalb der Anwendung zu wechseln. */}
+        {/* eslint-disable-next-line @next/next/no-html-link-for-pages */}
         <a href="/" className="btn btn-secondary">
           Zur Übersicht
         </a>

@@ -94,7 +94,7 @@ export async function openBlockers(client: Db, where: { orderId?: string; orderI
     include: {
       task: { select: { id: true, title: true, status: true, milestone: { select: { id: true, title: true, plannedDate: true } } } },
       milestone: { select: { id: true, title: true, plannedDate: true, status: true } },
-      materialRequest: { select: { id: true, title: true, status: true, requestedAt: true } },
+      materialRequest: { select: { id: true, title: true, status: true, requestedAt: true, receivedAt: true, checkedAt: true } },
       accessGrant: { select: { id: true, kind: true, label: true, status: true, requestedAt: true, createdAt: true } },
       query: { select: { id: true, subject: true, createdAt: true, toContactId: true } },
       approvalRequest: { select: { id: true, title: true, status: true, requestedAt: true, completedAt: true, createdAt: true, items: { select: { decision: true, proofVersion: { select: { proof: { select: { status: true } } } } } } } },
@@ -119,7 +119,9 @@ export async function openBlockers(client: Db, where: { orderId?: string; orderI
     if (b.materialRequest) {
       const m = b.materialRequest;
       const reason = m.status === "RECEIVED" ? `${m.title} ist eingegangen und noch nicht geprüft` : m.status === "UNSUITABLE" || m.status === "REPLACEMENT_REQUESTED" ? `${m.title} ist ungeeignet – Ersatz angefordert` : `${m.title} fehlt`;
-      out.push({ ...base, kind: "MATERIAL", reason, since: m.requestedAt, waitingOn: m.status === "RECEIVED" ? "AGENCY" : "CLIENT", targetId: m.id, href: `/auftraege/${b.orderId}/material#material-${m.id}` });
+      // Gewartet wird, seit der jetzige Zustand gilt: seit dem Eingang (wir prüfen) oder seit der Bitte um Ersatz.
+      const since = m.status === "RECEIVED" ? (m.receivedAt ?? m.requestedAt) : m.status === "UNSUITABLE" || m.status === "REPLACEMENT_REQUESTED" ? (m.checkedAt ?? m.requestedAt) : m.requestedAt;
+      out.push({ ...base, kind: "MATERIAL", reason, since, waitingOn: m.status === "RECEIVED" ? "AGENCY" : "CLIENT", targetId: m.id, href: `/auftraege/${b.orderId}/material#material-${m.id}` });
     } else if (b.accessGrant) {
       const a = b.accessGrant;
       const label = a.label || ACCESS_LABEL[a.kind] || "Zugang";

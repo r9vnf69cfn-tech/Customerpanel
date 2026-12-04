@@ -33,7 +33,7 @@ interface DialogProps {
  */
 export function Dialog({ trigger, triggerClassName = "btn btn-secondary", triggerLabel, title, description, wide, children, defaultOpen, disabled }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(false);
+  const [open, setOpen] = useState(!!defaultOpen);
   const titleId = useId();
 
   const close = useCallback(() => {
@@ -47,10 +47,6 @@ export function Dialog({ trigger, triggerClassName = "btn btn-secondary", trigge
       target?.focus();
     }
   }, [open]);
-
-  useEffect(() => {
-    if (defaultOpen) setOpen(true);
-  }, [defaultOpen]);
 
   return (
     <>
