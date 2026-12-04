@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState, useTransition } from "react";
+import { useEffect, useRef, useState } from "react";
 import { portalFileUrl } from "@/components/portal/file-link";
 import { Uploader } from "@/components/portal/uploader";
 import { Spinner } from "@/components/ui/form";
@@ -56,9 +56,11 @@ export function PageContentForm({ orderId, page, fields, points, mayAct, preview
   const saved = useRef<Record<string, string>>(Object.fromEntries(fields.map((f) => [f.key, f.value])));
   const [savedAt, setSavedAt] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
-  const [mode, setMode] = useState<"draft" | "submit" | null>(null);
-  const [pending, startTransition] = useTransition();
+  const [busy, setBusy] = useState<"auto" | "draft" | "submit" | null>(null);
   const [uploading, setUploading] = useState(false);
+  // Speichervorgänge laufen nacheinander: Ein Tipp auf „Senden“ wartet auf das stille Speichern
+  // des gerade verlassenen Feldes, statt verloren zu gehen.
+  const chain = useRef<Promise<void>>(Promise.resolve());
 
   // Ein Verweis aus einer E-Mail („#seite-…“) öffnet die gemeinte Unterseite.
   useEffect(() => {
@@ -69,31 +71,31 @@ export function PageContentForm({ orderId, page, fields, points, mayAct, preview
   const editable = (f: ContentFieldView) => mayAct && f.status !== "ACCEPTED";
   const dirty = () => Object.fromEntries(fields.filter((f) => f.type !== "image" && editable(f) && val(f.key) !== saved.current[f.key]).map((f) => [f.key, val(f.key)]));
 
-  const send = (payload: { values?: Record<string, string>; files?: Record<string, string>; submit?: boolean }, quiet: boolean) => {
+  const run = async (kind: "auto" | "draft" | "submit", files: Record<string, string> = {}) => {
+    const changed = dirty();
+    if (kind === "auto" && Object.keys(changed).length === 0) return;
     setError(null);
-    setMode(payload.submit ? "submit" : "draft");
-    startTransition(async () => {
-      let result: Awaited<ReturnType<typeof saveContentAction>>;
-      try {
-        result = await saveContentAction({ orderId, pageId: page.id, values: payload.values ?? {}, files: payload.files ?? {}, submit: !!payload.submit });
-      } catch {
-        setError("Keine Verbindung – Ihre Eingaben stehen noch im Formular. Bitte versuchen Sie es erneut.");
-        return;
-      }
+    setBusy(kind);
+    try {
+      const result = await saveContentAction({ orderId, pageId: page.id, values: changed, files, submit: kind === "submit" });
       if (!result.ok) {
         setError(result.error);
         return;
       }
-      for (const [key, value] of Object.entries(payload.values ?? {})) saved.current[key] = value;
+      for (const [key, value] of Object.entries(changed)) saved.current[key] = value;
       setSavedAt(new Date().toLocaleTimeString("de-DE", { hour: "2-digit", minute: "2-digit" }));
-      if (!quiet && result.message) toast.ok(result.message);
-    });
+      if (kind !== "auto" && result.message) toast.ok(result.message);
+    } catch {
+      setError("Keine Verbindung – Ihre Eingaben stehen noch im Formular. Bitte versuchen Sie es erneut.");
+    } finally {
+      setBusy(null);
+    }
   };
-
-  const autosave = () => {
-    const changed = dirty();
-    if (Object.keys(changed).length > 0 && !pending) send({ values: changed }, true);
+  const send = (kind: "auto" | "draft" | "submit", files?: Record<string, string>) => {
+    chain.current = chain.current.then(() => run(kind, files));
   };
+  const autosave = () => send("auto");
+  const pending = busy === "draft" || busy === "submit";
 
   const state = PAGE_STATE[page.status] ?? PAGE_STATE.REQUESTED;
   const filled = fields.filter((f) => f.status !== "EMPTY").length;
@@ -156,7 +158,7 @@ export function PageContentForm({ orderId, page, fields, points, mayAct, preview
                           hideDone
                           describedBy={f.example ? hintId : undefined}
                           onChange={(s) => setUploading(s.busy)}
-                          onUploaded={(file) => send({ files: { [f.key]: file.id } }, false)}
+                          onUploaded={(file) => send("draft", { [f.key]: file.id })}
                         />
                       )}
                       {!f.file && !editable(f) && <p className="text-base text-ink-mute">Noch kein Bild.</p>}
@@ -188,17 +190,17 @@ export function PageContentForm({ orderId, page, fields, points, mayAct, preview
               </p>
             )}
             <div className="flex flex-col gap-2 sm:flex-row sm:items-center">
-              <button type="button" className="btn btn-primary btn-lg" disabled={pending || uploading || !canSubmit} onClick={() => send({ values: dirty(), submit: true }, false)}>
-                {pending && mode === "submit" && <Spinner />}
+              <button type="button" className="btn btn-primary btn-lg" disabled={pending || uploading || !canSubmit} onClick={() => send("submit")}>
+                {busy === "submit" && <Spinner />}
                 <span>Inhalte dieser Seite senden</span>
               </button>
-              <button type="button" className="btn btn-secondary btn-lg" disabled={pending || uploading} onClick={() => send({ values: dirty() }, false)}>
-                {pending && mode === "draft" && <Spinner />}
+              <button type="button" className="btn btn-secondary btn-lg" disabled={pending || uploading} onClick={() => send("draft")}>
+                {busy === "draft" && <Spinner />}
                 <span>Zwischenstand speichern</span>
               </button>
             </div>
             <p className="mt-2 text-sm text-ink-mute" aria-live="polite">
-              {pending ? "Wird gespeichert …" : savedAt ? `Zuletzt gespeichert um ${savedAt} Uhr.` : "Ihre Eingaben werden beim Verlassen eines Feldes gespeichert. Erst mit „Senden“ erhalten wir sie."}
+              {busy ? "Wird gespeichert …" : savedAt ? `Zuletzt gespeichert um ${savedAt} Uhr.` : "Ihre Eingaben werden beim Verlassen eines Feldes gespeichert. Erst mit „Senden“ erhalten wir sie."}
             </p>
           </div>
         )}

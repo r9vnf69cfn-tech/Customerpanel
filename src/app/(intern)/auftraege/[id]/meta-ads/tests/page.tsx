@@ -137,7 +137,7 @@ export default async function TestsPage({ params }: { params: Promise<{ id: stri
                           {t.variants.map((v) => {
                             const c = byId.get(v.id);
                             return (
-                              <li key={v.id} className="w-20 min-w-0">
+                              <li key={v.id} className="w-24 min-w-0">
                                 <Link href={`${here}/motive/${v.id}`} className="block" aria-label={`Motiv ${v.code} öffnen`}>
                                   <MotifMedia file={c?.cover ?? null} empty="–" plain />
                                 </Link>

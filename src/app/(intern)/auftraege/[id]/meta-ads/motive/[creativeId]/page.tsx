@@ -108,7 +108,7 @@ export default async function CreativePage({ params }: { params: Promise<{ id: s
               {!slot.proofId &&
                 fitting.map((proof) => (
                   <ActionButton key={proof.id} action={attachProofAction} fields={{ orderId: order.id, creativeId: creative.id, proofId: proof.id, format: slot.key }} className="btn btn-quiet btn-sm" confirm={`„${proof.title}“ diesem Motiv als ${format.label} zuordnen?`}>
-                    „{proof.title}“ zuordnen
+                    Vorhandenen Entwurf zuordnen: {proof.title}
                   </ActionButton>
                 ))}
             </div>

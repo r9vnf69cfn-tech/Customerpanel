@@ -135,16 +135,15 @@ async function submitDialog(page, button) {
 
   // Mit der Maus in eine andere Station ziehen
   await go(page, base);
-  await page.locator(`li[data-motiv='${code}']`).dragTo(page.locator("li[data-stage='PRODUCTION']"));
-  await page.waitForSelector(`li[data-stage='PRODUCTION'] li[data-motiv='${code}']`, { timeout: 10000 }).catch(() => {});
-  check(await page.locator(`li[data-stage='PRODUCTION'] li[data-motiv='${code}']`).count() === 1, "Motiv mit der Maus nach „Schnitt“ gezogen");
-  await page.waitForSelector("li[data-motiv].opacity-50", { state: "detached", timeout: 15000 });
-  await page.waitForTimeout(500);
   await page.locator("li[data-stage='CLIENT_APPROVAL'] li[data-motiv]").first().dragTo(page.locator("li[data-stage='LIVE']"));
   await page.waitForSelector("text=liegt dem Kunden zur Freigabe vor", { timeout: 10000 }).catch(() => {});
   await page.waitForTimeout(300);
   const refused = (await page.locator("[aria-live]").allInnerTexts()).join(" ");
   check(refused.includes("liegt dem Kunden zur Freigabe vor"), `Unerlaubter Schritt wird mit Begründung abgelehnt${refused.includes("Freigabe vor") ? "" : ` (Meldung: ${refused.trim().slice(0, 160)})`}`);
+  await go(page, base); // Meldungen liegen unten über der Seite und würden das Ziel verdecken
+  await page.locator(`li[data-motiv='${code}']`).dragTo(page.locator("li[data-stage='PRODUCTION']"));
+  await page.waitForSelector(`li[data-stage='PRODUCTION'] li[data-motiv='${code}']`, { timeout: 10000 }).catch(() => {});
+  check(await page.locator(`li[data-stage='PRODUCTION'] li[data-motiv='${code}']`).count() === 1, "Motiv mit der Maus nach „Schnitt“ gezogen");
 
   // Creator mit Honorar und Nutzungsrechten
   await go(page, `${base}/creator`);

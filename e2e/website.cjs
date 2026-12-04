@@ -166,7 +166,10 @@ const toastText = (page, text) => page.waitForSelector(`text=${text}`, { timeout
   check((await go(page, "/support")).status() === 403, "Freier Mitarbeiter: Support verweigert");
   check((await go(page, "/support/pflege")).status() === 403, "Freier Mitarbeiter: Pflege verweigert");
   check((await go(page, ticketHref)).status() === 403, "Freier Mitarbeiter: Ticket verweigert");
-  check((await go(page, website)).status() === 404, "Freier Mitarbeiter: fremder Auftrag nicht gefunden");
+  // Im Demoauftrag arbeitet der freie Mitarbeiter mit: Er sieht den Reiter, verwaltet aber nichts.
+  const freeRes = await go(page, website);
+  check(freeRes.status() === 404 || (await page.locator("button:has-text('Seite anlegen')").count()) === 0, "Freier Mitarbeiter: Website nur lesend oder nicht gefunden");
+  check(freeRes.status() === 404 || (await page.locator("button[aria-label^='Abschnitt']").count()) === 0, "Freier Mitarbeiter: keine Meilensteine änderbar");
   await freelancer.close();
 
   console.log(failures.length ? `\n${failures.length} Prüfung(en) fehlgeschlagen.` : "\nWebsite, Support, Pflege: alle Prüfungen bestanden.");

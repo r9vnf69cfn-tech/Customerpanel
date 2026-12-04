@@ -57,6 +57,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Google Ads: Stand, Kampagnenplan, Textwerkstatt mit Zeichengrenzen, Messung, Budget mit bewusster Bestätigung, Journal, Anfragequalität (auch im Portal); Werbedaten mit prüfbarem CSV-Import ohne Doppel | ja | `tests/google-ads.test.ts`, `tests/werbedaten.test.ts` (Abnahme 12), `e2e/google-ads.cjs` |
 | Betreuung: Zeiträume, Kontingent, Zusatzbudget, Preisänderung mit Vorschau, Pausen, Kündigung, Schlussprüfung; Vertragsübersicht; Betreuung im Portal; Zeiterfassung mit Timer | ja | `tests/betreuung.test.ts` (Abnahme 3), `tests/zeiten.test.ts`, `e2e/betreuung.cjs` |
 | Einstellungen: Agenturdaten als Entwurf mit Vorschau und Veröffentlichung, Nummernkreise, Arbeitszeiten und Feiertage, Benutzer mit Rollen, Einzelrechten und Einladung, Konto mit Zwei-Faktor-Anmeldung und Geräten, Testpostfach, Protokoll | ja | `tests/einstellungen.test.ts`, `e2e/einstellungen.cjs` |
+| Meta Ads: Motive nach Station mit dem echten Bild, Varianten, Formate Feed/Story/Reel, Vorlage ins Freigabecenter, Creator und Nutzungsrechte, Testkalender, Nachschub, Ergebnisse neben dem Motiv | ja | `tests/meta-ads.test.ts` (Abnahme 5, vier Anzeigen), `e2e/meta-ads.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -64,7 +65,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## In Arbeit
 
-- Etappe 3: Meta Ads · Website, Support, Pflege
+- Etappe 3: Website, Support, Pflege
 
 ## Offen
 

@@ -272,6 +272,9 @@ export function parseRunLog(raw: unknown): RunLogEntry[] {
 /** Ein Schritt konnte nicht ausgeführt werden, ohne dass der Lauf als Fehler gilt (z. B. kein Empfänger). */
 class StepWarning extends Error {}
 
+/** Der Schritt war bereits auf anderem Weg erledigt (z. B. heute schon von Hand erinnert) – nichts wurde wiederholt. */
+class StepKept extends Error {}
+
 interface RunContext {
   rule: AutomationRule;
   def: RuleDefinition;
@@ -313,6 +316,10 @@ async function step(ctx: RunContext, key: string, describe: () => Promise<string
     ctx.log.push({ at, step: key, label, status: "OK", detail });
     return true;
   } catch (error) {
+    if (error instanceof StepKept) {
+      ctx.log.push({ at, step: key, label, status: "KEPT", detail: error.message });
+      return true;
+    }
     if (error instanceof StepWarning || error instanceof ActionError) {
       ctx.log.push({ at, step: key, label, status: "WARN", detail: error.message });
       return false;
@@ -434,6 +441,8 @@ const EXECUTORS: Record<string, (ctx: RunContext) => Promise<Outcome>> = {
         () => `Würde ${due.open} offene ${due.open === 1 ? "Materialanfrage" : "Materialanfragen"} in einer Nachricht je Kontakt erinnern (${due.titles.slice(0, 4).join(", ")}${due.titles.length > 4 ? " …" : ""}).`,
         async () => {
           const result = await remindOpenMaterial(orderId, ctx.actor, { dedupe: isoDay(today()), respectQuietHours: ctx.rule.respectQuietHours });
+          // Heute bereits erinnert (von Hand oder in einem früheren Lauf): Es ging nichts Zweites hinaus, und der Lauf zählt nicht als weitere Erinnerung.
+          if (result.sent === 0 && result.already > 0) throw new StepKept(`${result.already === 1 ? "Der Kontakt wurde" : `${result.already} Kontakte wurden`} heute bereits erinnert – es ging keine zweite Nachricht hinaus.`);
           if (result.sent === 0 && result.optedOut > 0) throw new StepWarning("Alle Kontakte, die Material liefern dürfen, haben Erinnerungen in ihrem Portalkonto abbestellt – es ging keine Erinnerung hinaus. Bitte persönlich nachfassen.");
           if (result.sent === 0) throw new StepWarning("Kein Kontakt mit E-Mail-Adresse darf Material liefern – es ging keine Erinnerung hinaus.");
           return `${result.open} offene Punkte in ${result.sent} ${result.sent === 1 ? "Nachricht" : "Nachrichten"} erinnert.`;
@@ -930,7 +939,8 @@ export async function retryFailedRuns(now: Date): Promise<number> {
 }
 
 /** Sucht einen passenden echten Vorgang für den Probelauf. */
-async function samplePayload(def: RuleDefinition): Promise<EventPayload | null> {
+async function samplePayload(def: RuleDefinition, orderId?: string | null): Promise<EventPayload | null> {
+  if (orderId) return samplePayloadForOrder(def, orderId);
   switch (def.key) {
     case "quote_accepted": {
       const v = await db.quoteVersion.findFirst({ where: { status: "ACCEPTED" }, orderBy: { acceptedAt: "desc" } });
@@ -968,22 +978,57 @@ async function samplePayload(def: RuleDefinition): Promise<EventPayload | null> 
   return null;
 }
 
+/** Wie samplePayload, aber am gewählten Auftrag: der jüngste passende Vorgang dieses Auftrags. */
+async function samplePayloadForOrder(def: RuleDefinition, orderId: string): Promise<EventPayload | null> {
+  const order = await db.order.findUnique({ where: { id: orderId }, select: { id: true, companyId: true, quoteVersionId: true } });
+  if (!order) return null;
+  const base = { orderId: order.id, companyId: order.companyId };
+  switch (def.key) {
+    case "quote_accepted":
+      return order.quoteVersionId ? { entityType: "QuoteVersion", entityId: order.quoteVersionId, ...base } : null;
+    case "material_incomplete":
+    case "project_finished":
+      return { entityType: "Order", entityId: order.id, ...base };
+    case "query_answered": {
+      const q = await db.query.findFirst({ where: { orderId, status: { in: ["ANSWERED", "CLOSED"] } }, orderBy: { answeredAt: "desc" } });
+      return q ? { entityType: "Query", entityId: q.id, ...base } : null;
+    }
+    case "result_approved": {
+      const i = await db.approvalItem.findFirst({ where: { decision: { not: "PENDING" }, approvalRequest: { orderId } }, orderBy: { decidedAt: "desc" } });
+      return i ? { entityType: "ApprovalItem", entityId: i.id, ...base } : null;
+    }
+    case "change_confirmed": {
+      const c = await db.changeRequest.findFirst({ where: { orderId, status: "CONFIRMED" }, orderBy: { confirmedAt: "desc" } });
+      return c ? { entityType: "ChangeRequest", entityId: c.id, ...base } : null;
+    }
+    case "contingent_low": {
+      const p = await db.contractPeriod.findFirst({ where: { includedMinutes: { not: null }, contract: { orderId } }, orderBy: { periodStart: "desc" } });
+      return p ? { entityType: "ContractPeriod", entityId: p.id, ...base } : null;
+    }
+    case "new_care_month": {
+      const c = await db.contract.findFirst({ where: { orderId, status: "ACTIVE" }, orderBy: { startDate: "asc" } });
+      return c ? { entityType: "Contract", entityId: c.id, ...base, data: { periodStart: isoDay(startOfMonth(today())) } } : null;
+    }
+  }
+  return null;
+}
+
 /**
  * Probelauf: beschreibt an einem echten Vorgang, was die Regel tun würde – ohne etwas zu
  * ändern, zu versenden oder anzulegen.
  */
-export async function testRule(ruleKey: string): Promise<AutomationRun> {
+export async function testRule(ruleKey: string, orderId?: string | null): Promise<AutomationRun> {
   const rule = await db.automationRule.findUnique({ where: { key: ruleKey } });
   const def = ruleDefinition(ruleKey);
   if (!rule || !def) throw new ActionError("Die Regel wurde nicht gefunden.");
-  const payload = await samplePayload(def);
+  const payload = await samplePayload(def, orderId);
   const run = await db.automationRun.create({
-    data: { ruleId: rule.id, dedupeKey: `test:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`, trigger: rule.trigger, status: "RUNNING", isTest: true, payload: (payload ?? {}) as unknown as Prisma.InputJsonValue, orderId: payload?.orderId ?? null },
+    data: { ruleId: rule.id, dedupeKey: `test:${Date.now()}:${Math.random().toString(36).slice(2, 8)}`, trigger: rule.trigger, status: "RUNNING", isTest: true, payload: (payload ?? {}) as unknown as Prisma.InputJsonValue, orderId: payload?.orderId ?? orderId ?? null },
   });
   if (!payload) {
     return db.automationRun.update({
       where: { id: run.id },
-      data: { status: "TEST", finishedAt: new Date(), log: [{ at: new Date().toISOString(), step: "info", label: "Hinweis", status: "INFO", detail: `In den Daten gibt es noch keinen Vorgang zum Auslöser „${EVENT_LABELS[def.trigger]}“. Der Probelauf braucht einen echten Vorgang als Beispiel.` }] },
+      data: { status: "TEST", finishedAt: new Date(), log: [{ at: new Date().toISOString(), step: "info", label: "Hinweis", status: "INFO", detail: orderId ? `In diesem Auftrag gibt es keinen Vorgang zum Auslöser „${EVENT_LABELS[def.trigger]}“. Wählen Sie einen anderen Auftrag oder „passenden Vorgang suchen“.` : `In den Daten gibt es noch keinen Vorgang zum Auslöser „${EVENT_LABELS[def.trigger]}“. Der Probelauf braucht einen echten Vorgang als Beispiel.` }] },
     });
   }
   return execute(run, rule, def, payload, { test: true });

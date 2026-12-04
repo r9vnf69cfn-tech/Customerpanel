@@ -94,3 +94,78 @@ export async function discardClientUpdate(updateId: string, actor: UpdateActor) 
   });
   return update;
 }
+
+// ── Wochen- und Monatsupdates aus Projektdaten ──────────────────────────────
+
+export interface UpdateFacts {
+  done: string[];
+  doing: string[];
+  waiting: string[];
+  dates: string[];
+}
+
+const dayFmt = new Intl.DateTimeFormat("de-DE", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+const utcDay = (d: Date) => new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), d.getUTCDate()));
+
+/** Zeitraum eines Updates: die Kalenderwoche (Montag bis Sonntag) bzw. der Kalendermonat des Stichtags. */
+export function updatePeriod(kind: "WEEKLY" | "MONTHLY", reference: Date): { start: Date; end: Date } {
+  const ref = utcDay(reference);
+  if (kind === "MONTHLY") return { start: new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth(), 1)), end: new Date(Date.UTC(ref.getUTCFullYear(), ref.getUTCMonth() + 1, 0)) };
+  const start = new Date(ref.getTime() - ((ref.getUTCDay() + 6) % 7) * 86400000);
+  return { start, end: new Date(start.getTime() + 6 * 86400000) };
+}
+
+/** Tatsächlicher Stand des Auftrags für ein Update: erledigt, in Arbeit, wartet auf den Kunden, nächste Termine. */
+export async function updateFacts(orderId: string, period: { start: Date; end: Date }, today: Date, client: Db = db): Promise<UpdateFacts> {
+  const until = new Date(period.end.getTime() + 86400000);
+  const horizon = new Date(today.getTime() + 30 * 86400000);
+  const [doneTasks, doneMilestones, doing, material, approvals, changes, queries, milestones, meetings] = await Promise.all([
+    client.task.findMany({ where: { orderId, status: "DONE", completedAt: { gte: period.start, lt: until } }, orderBy: { completedAt: "asc" }, select: { title: true }, take: 40 }),
+    client.milestone.findMany({ where: { orderId, status: "DONE", customerVisible: true, doneAt: { gte: period.start, lt: until } }, select: { title: true } }),
+    client.task.findMany({ where: { orderId, status: { in: ["DOING", "REVIEW"] } }, orderBy: { dueDate: "asc" }, select: { title: true, dueDate: true }, take: 20 }),
+    client.materialRequest.findMany({ where: { orderId, required: true, status: { in: ["REQUESTED", "UNSUITABLE", "REPLACEMENT_REQUESTED"] } }, orderBy: { neededBy: "asc" }, select: { title: true, neededBy: true } }),
+    client.approvalRequest.findMany({ where: { orderId, status: "OPEN" }, select: { title: true, dueDate: true } }),
+    client.changeRequest.findMany({ where: { orderId, status: "OFFERED" }, select: { number: true, title: true } }),
+    client.query.findMany({ where: { orderId, status: "OPEN", fromUserId: { not: null } }, select: { subject: true, dueDate: true } }),
+    client.milestone.findMany({ where: { orderId, status: "PLANNED", customerVisible: true, plannedDate: { gte: today, lte: horizon } }, orderBy: { plannedDate: "asc" }, select: { title: true, plannedDate: true } }),
+    client.meeting.findMany({ where: { orderId, status: "PLANNED", customerVisible: true, scheduledAt: { gte: today, lte: horizon } }, orderBy: { scheduledAt: "asc" }, select: { title: true, scheduledAt: true } }),
+  ]);
+  const until2 = (d: Date | null) => (d ? ` (bis ${dayFmt.format(d)})` : "");
+  return {
+    done: [...new Set([...doneMilestones.map((m) => m.title), ...doneTasks.map((t) => t.title)])],
+    doing: doing.map((t) => `${t.title}${t.dueDate ? ` (geplant bis ${dayFmt.format(t.dueDate)})` : ""}`),
+    waiting: [
+      ...material.map((m) => `Material: ${m.title}${until2(m.neededBy)}`),
+      ...approvals.map((a) => `Freigabe: ${a.title}${until2(a.dueDate)}`),
+      ...changes.map((c) => `Nachtrag ${c.number}: ${c.title} – Ihre Bestätigung steht aus`),
+      ...queries.map((q) => `Rückfrage: ${q.subject}${until2(q.dueDate)}`),
+    ],
+    dates: [...milestones.map((m) => ({ at: m.plannedDate!, text: `${dayFmt.format(m.plannedDate!)} – ${m.title}` })), ...meetings.map((m) => ({ at: m.scheduledAt, text: `${dayFmt.format(utcDay(m.scheduledAt))} – ${m.title}` }))].sort((a, b) => a.at.getTime() - b.at.getTime()).map((d) => d.text),
+  };
+}
+
+export function updateText(facts: UpdateFacts): string {
+  const block = (heading: string, lines: string[]) => (lines.length ? [`${heading}:`, ...lines.map((l) => `– ${l}`), ""] : []);
+  const lines = [...block("Erledigt", facts.done), ...block("In Arbeit", facts.doing), ...block("Wartet auf Sie", facts.waiting), ...block("Nächste Termine", facts.dates)];
+  return lines.join("\n").trim();
+}
+
+/**
+ * Bereitet ein Wochen- oder Monatsupdate als Entwurf vor – aus dem tatsächlichen Stand des
+ * Auftrags. Für denselben Auftrag und Zeitraum gibt es höchstens einen offenen Entwurf; ein
+ * zweiter Aufruf führt zum vorhandenen. Veröffentlicht wird erst durch `publishClientUpdate`.
+ */
+export async function prepareClientUpdate(input: { orderId: string; kind: "WEEKLY" | "MONTHLY"; reference: Date; today: Date }, actor: UpdateActor) {
+  const order = await db.order.findUnique({ where: { id: input.orderId }, select: { id: true, title: true } });
+  if (!order) throw new ActionError("Der Auftrag wurde nicht gefunden.", { orderId: "Auftrag fehlt." });
+  const period = updatePeriod(input.kind, input.reference);
+  const existing = await db.clientUpdate.findFirst({ where: { orderId: order.id, kind: input.kind, periodStart: period.start, status: "DRAFT" } });
+  if (existing) return { update: existing, created: false };
+  const facts = await updateFacts(order.id, period, input.today);
+  const body = updateText(facts);
+  if (!body) throw new ActionError("Für diesen Zeitraum ist am Auftrag nichts erfasst – es gibt nichts, woraus sich ein Update vorbereiten ließe.");
+  const label = input.kind === "WEEKLY" ? `Wochenupdate ${dayFmt.format(period.start)} – ${dayFmt.format(period.end)}` : `Monatsupdate ${new Intl.DateTimeFormat("de-DE", { month: "long", year: "numeric", timeZone: "UTC" }).format(period.start)}`;
+  const update = await createUpdateDraft({ orderId: order.id, kind: input.kind, title: `${label}: ${order.title}`, body, periodStart: period.start, periodEnd: period.end }, actor);
+  await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "client_update.prepared", entityType: "ClientUpdate", entityId: update.id, orderId: order.id, summary: `Kundenupdate vorbereitet: ${update.title}` });
+  return { update, created: true };
+}

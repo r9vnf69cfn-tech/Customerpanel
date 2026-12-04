@@ -233,3 +233,23 @@ export async function verifySmtp(client: Db = db): Promise<{ ok: boolean; error?
     return { ok: false, error: error instanceof Error ? error.message : String(error) };
   }
 }
+
+/**
+ * Sendet eine Testnachricht unmittelbar über den hinterlegten SMTP-Server – unabhängig von der
+ * Betriebsart. Nur für „Test-E-Mail senden“ unter Integrationen; löst keinen Geschäftsvorgang aus.
+ */
+export async function sendSmtpTest(to: string, client: Db = db): Promise<{ ok: boolean; error?: string; code?: string }> {
+  try {
+    const agency = await loadAgency(client);
+    const transport = await smtpTransport(client);
+    await transport.sendMail({
+      from: agency.emailFromName ? `"${agency.emailFromName.replace(/"/g, "")}" <${agency.emailFromAddress}>` : agency.emailFromAddress,
+      to,
+      subject: `Test-E-Mail von ${agency.name}`,
+      text: `Diese Nachricht bestätigt, dass der E-Mail-Versand von ${agency.name} über den hinterlegten SMTP-Server funktioniert.\n\nSie wurde von Hand unter Einstellungen → Integrationen ausgelöst.`,
+    });
+    return { ok: true };
+  } catch (error) {
+    return { ok: false, error: error instanceof Error ? error.message : String(error), code: (error as { code?: string } | null)?.code };
+  }
+}
