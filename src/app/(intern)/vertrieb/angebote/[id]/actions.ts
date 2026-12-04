@@ -25,6 +25,7 @@ import {
   zText,
   zVersion,
 } from "@/lib/validation";
+import { inviteContact } from "@/server/invitations";
 import { createOrderFromQuote } from "@/server/orders";
 import {
   acceptQuote,
@@ -268,8 +269,25 @@ export const adoptPricesAction = formAction(z.object({ versionId: zId, version: 
 export const sendQuoteAction = formAction(z.object({ versionId: zId, message: zNullableText(2000) }), async (data) => {
   const { user, version } = await editorOfVersion(data.versionId);
   const sent = await sendQuote({ versionId: version.id, message: data.message }, actor(user));
+  // Ohne Zugang kann der Kontakt das Angebot im Portal nicht öffnen: Er erhält dazu eine Einladung.
+  let invited = false;
+  if (sent.hasEmail) {
+    const quote = await db.quote.findUnique({ where: { id: sent.quoteId }, select: { companyId: true, contact: { select: { id: true, archivedAt: true, user: { select: { active: true } } } } } });
+    const contact = quote?.contact;
+    const pending = contact ? await db.invitation.count({ where: { contactId: contact.id, acceptedAt: null, revokedAt: null, expiresAt: { gt: new Date() } } }) : 0;
+    if (quote && contact && !contact.archivedAt && !contact.user?.active && pending === 0) {
+      try {
+        await inviteContact({ companyId: quote.companyId, contactId: contact.id }, { userId: user.id, label: user.name });
+        invited = true;
+      } catch (error) {
+        if (!(error instanceof ActionError)) throw error;
+      }
+    }
+  }
   return {
-    message: sent.hasEmail ? `Angebot ${sent.number} (Version ${sent.versionNo}) versendet.` : `Angebot ${sent.number} (Version ${sent.versionNo}) ist eingefroren. Der Kontakt hat keine E-Mail-Adresse – es wurde keine Nachricht verschickt.`,
+    message: sent.hasEmail
+      ? `Angebot ${sent.number} (Version ${sent.versionNo}) versendet.${invited ? " Der Kontakt hatte noch keinen Zugang zum Kundenportal und wurde eingeladen." : ""}`
+      : `Angebot ${sent.number} (Version ${sent.versionNo}) ist eingefroren. Der Kontakt hat keine E-Mail-Adresse – es wurde keine Nachricht verschickt.`,
   };
 });
 

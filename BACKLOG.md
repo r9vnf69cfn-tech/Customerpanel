@@ -76,8 +76,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 - Etappe 4: Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
-- Bekannte Lücken im Umgesetzten: Einladung ins
-  Portal direkt beim Angebotsversand · Fassungen einer Datei
+- Bekannte Lücken im Umgesetzten: Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
 - Nicht gegen echte Dienste geprüft (brauchen Zugangsdaten): Abruf bei Google Ads und Meta
   (API-Version angenommen), SMTP-Versand im Echtbetrieb, Postfach-Webhook, KI-Zusammenfassung des Assistenten. GA4, Search Console
