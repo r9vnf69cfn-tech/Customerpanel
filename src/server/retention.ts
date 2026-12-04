@@ -9,7 +9,7 @@ import { logActivity } from "@/server/activity";
 import { openCents } from "@/server/billing";
 import { archiveCompany } from "@/server/customers";
 import { deactivateUser } from "@/server/users";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 
 // Archivierung, Aufbewahrung und Offboarding.
 //
@@ -244,7 +244,7 @@ async function anonymizeCompany(tx: Tx, companyId: string): Promise<void> {
   await tx.contact.updateMany({ where: { companyId, archivedAt: null }, data: { archivedAt: now } });
   await tx.activity.updateMany({ where: { authorContactId: { in: contactIds } }, data: { authorLabel: ANONYMOUS_CONTACT } });
   await tx.ticket.updateMany({ where: { companyId, reporterContactId: { in: contactIds } }, data: { reporterLabel: ANONYMOUS_CONTACT } });
-  await tx.lead.updateMany({ where: { companyId }, data: { contactName: "", email: null, phone: null, message: null, answers: undefined } });
+  await tx.lead.updateMany({ where: { companyId }, data: { contactName: "", email: null, phone: null, message: null, answers: Prisma.DbNull } });
   await tx.outboxMessage.deleteMany({ where: { companyId } });
   await tx.companyFact.deleteMany({ where: { companyId } });
   await tx.company.update({ where: { id: companyId }, data: { notes: null, deleteAfter: null } });
@@ -279,7 +279,7 @@ export async function runRetention(input: { rules: RetentionRule[]; expected: Pa
         counts.files = files.length;
       }
       if (rules.includes("leads")) {
-        const result = await tx.lead.updateMany({ where: leadWhere(cut.leads), data: { companyName: ANONYMOUS_LEAD, contactName: "", email: null, phone: null, website: null, message: null, sourceDetail: null, lostNote: null, dedupeKey: null } });
+        const result = await tx.lead.updateMany({ where: leadWhere(cut.leads), data: { companyName: ANONYMOUS_LEAD, contactName: "", email: null, phone: null, website: null, message: null, answers: Prisma.DbNull, sourceDetail: null, lostNote: null, dedupeKey: null } });
         counts.leads = result.count;
       }
       if (rules.includes("outbox")) counts.outbox = (await tx.outboxMessage.deleteMany({ where: outboxWhere(cut.outbox) })).count;
@@ -382,7 +382,7 @@ export async function customerOffboardingCheck(client: Db, companyId: string, no
     client.invoice.findMany({ where: { companyId, status: { in: ["ISSUED", "PARTIALLY_PAID"] } }, orderBy: { dueDate: "asc" }, select: { id: true, number: true, dueDate: true, grossCents: true, paidCents: true, creditedCents: true, status: true, type: true } }),
     client.invoice.count({ where: { companyId, status: "DRAFT" } }),
     client.contact.findMany({ where: { companyId, user: { is: { active: true } } }, orderBy: { lastName: "asc" }, select: { id: true, firstName: true, lastName: true, email: true } }),
-    client.invitation.count({ where: { contact: undefined, contactId: { in: (await client.contact.findMany({ where: { companyId }, select: { id: true } })).map((c) => c.id) }, acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } }),
+    client.invitation.count({ where: { contactId: { in: (await client.contact.findMany({ where: { companyId }, select: { id: true } })).map((c) => c.id) }, acceptedAt: null, revokedAt: null, expiresAt: { gt: now } } }),
     client.auditLog.findFirst({ where: { action: "export.customer", companyId }, orderBy: { at: "desc" } }),
   ]);
   const openInvoices = invoices.map((i) => ({ id: i.id, number: i.number, dueDate: i.dueDate, openCents: openCents(i) })).filter((i) => i.openCents > 0);
