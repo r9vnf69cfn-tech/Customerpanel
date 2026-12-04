@@ -80,7 +80,7 @@ Vorbild für Liste, Akte mit Reitern, Aktionen und Dialoge: `src/app/(intern)/au
   `SubmitButton`, `ActionButton` (`ui/form`), `Dialog`, `DialogActions`, `Menu`, `NavTabs`,
   `FilterBar` + `FilterSearch/FilterSelect/FilterCheck/FilterReset/ViewSwitch`, `SavedViews`,
   `Avatar`, `Person`, `AvatarStack`, `FileChip`, `FileThumb`, `FileInput`, `ActivityFeed`,
-  `WaitingList`, `Icon`, `toast`. Bezeichnungen und Zustandsfarben stehen in `@/lib/labels`.
+  `WaitingList`, `DocumentPreview` (Belegvorschau als Blatt aus `DocumentData`), `Icon`, `toast`. Bezeichnungen und Zustandsfarben stehen in `@/lib/labels`.
 - Keine Kennzahl-Kacheln, Verläufe, Glasflächen, großen Schatten, Dauer-Badges oder
   Schmuckdiagramme. Feine Trennlinien, wenige Flächenebenen, tabellarische Ziffern (`.num`)
   für Beträge, Stunden und Termine. Jede Seite bekommt eine Komposition, die zu ihrer Aufgabe passt.
