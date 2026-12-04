@@ -185,7 +185,7 @@ describe("Zeitgeber", () => {
 
     const view = await schedulerView();
     expect(view.lastSuccessAt).not.toBeNull();
-    expect(view.steps).toHaveLength(6);
+    expect(view.steps).toHaveLength(8);
   });
 
   it("eine belegte Sperre hält einen zweiten Lauf auf; eine abgelaufene wird übernommen", async () => {
