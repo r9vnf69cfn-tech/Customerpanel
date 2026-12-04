@@ -60,6 +60,10 @@ export interface OpenBlocker {
   orderId: string;
   kind: "MATERIAL" | "ACCESS" | "QUERY" | "APPROVAL" | "BRIEFING";
   reason: string;
+  /** Bezeichnung der Ursache ohne Zustand, z. B. „Logo“ oder der Titel der Freigabe. */
+  subject: string;
+  /** Zustand der Ursache, z. B. der Zustand der Materialanforderung. */
+  causeStatus: string;
   since: Date;
   /** Wer ist am Zug: der Kunde oder die Agentur? */
   waitingOn: "CLIENT" | "AGENCY";
@@ -121,25 +125,26 @@ export async function openBlockers(client: Db, where: { orderId?: string; orderI
       const reason = m.status === "RECEIVED" ? `${m.title} ist eingegangen und noch nicht geprüft` : m.status === "UNSUITABLE" || m.status === "REPLACEMENT_REQUESTED" ? `${m.title} ist ungeeignet – Ersatz angefordert` : `${m.title} fehlt`;
       // Gewartet wird, seit der jetzige Zustand gilt: seit dem Eingang (wir prüfen) oder seit der Bitte um Ersatz.
       const since = m.status === "RECEIVED" ? (m.receivedAt ?? m.requestedAt) : m.status === "UNSUITABLE" || m.status === "REPLACEMENT_REQUESTED" ? (m.checkedAt ?? m.requestedAt) : m.requestedAt;
-      out.push({ ...base, kind: "MATERIAL", reason, since, waitingOn: m.status === "RECEIVED" ? "AGENCY" : "CLIENT", targetId: m.id, href: `/auftraege/${b.orderId}/material#material-${m.id}` });
+      out.push({ ...base, kind: "MATERIAL", reason, subject: m.title, causeStatus: m.status, since, waitingOn: m.status === "RECEIVED" ? "AGENCY" : "CLIENT", targetId: m.id, href: `/auftraege/${b.orderId}/material#material-${m.id}` });
     } else if (b.accessGrant) {
       const a = b.accessGrant;
       const label = a.label || ACCESS_LABEL[a.kind] || "Zugang";
-      out.push({ ...base, kind: "ACCESS", reason: a.status === "PROBLEM" ? `Zugang „${label}“ funktioniert nicht` : a.status === "INVITED" ? `Einladung zu „${label}“ ist noch nicht angenommen und geprüft` : a.status === "NOT_REQUESTED" ? `Zugang „${label}“ ist noch nicht angefragt` : `Zugang „${label}“ fehlt`, since: a.requestedAt ?? a.createdAt, waitingOn: a.status === "NOT_REQUESTED" || a.status === "INVITED" ? "AGENCY" : "CLIENT", targetId: a.id, href: `/auftraege/${b.orderId}/material#zugang-${a.id}` });
+      const name = /^zugang/i.test(label) ? label : `Zugang „${label}“`;
+      out.push({ ...base, kind: "ACCESS", subject: label, causeStatus: a.status, reason: a.status === "PROBLEM" ? `${name} funktioniert nicht` : a.status === "INVITED" ? `Einladung zu „${label}“ ist noch nicht angenommen und geprüft` : a.status === "NOT_REQUESTED" ? `${name} ist noch nicht angefragt` : `${name} fehlt`, since: a.requestedAt ?? a.createdAt, waitingOn: a.status === "NOT_REQUESTED" || a.status === "INVITED" ? "AGENCY" : "CLIENT", targetId: a.id, href: `/auftraege/${b.orderId}/material#zugang-${a.id}` });
     } else if (b.query) {
-      out.push({ ...base, kind: "QUERY", reason: `Rückfrage offen: ${b.query.subject}`, since: b.query.createdAt, waitingOn: b.query.toContactId ? "CLIENT" : "AGENCY", targetId: b.query.id, href: `/auftraege/${b.orderId}/material#rueckfrage-${b.query.id}` });
+      out.push({ ...base, kind: "QUERY", subject: b.query.subject, causeStatus: "OPEN", reason: `Rückfrage offen: ${b.query.subject}`, since: b.query.createdAt, waitingOn: b.query.toContactId ? "CLIENT" : "AGENCY", targetId: b.query.id, href: `/auftraege/${b.orderId}/material#rueckfrage-${b.query.id}` });
     } else if (b.approvalRequest) {
       const r = b.approvalRequest;
       if (r.status === "OPEN") {
-        out.push({ ...base, kind: "APPROVAL", reason: `Freigabe offen: ${r.title}`, since: r.requestedAt ?? r.createdAt, waitingOn: "CLIENT", targetId: r.id, href: `/auftraege/${b.orderId}/freigaben/${r.id}` });
+        out.push({ ...base, kind: "APPROVAL", subject: r.title, causeStatus: r.status, reason: `Freigabe offen: ${r.title}`, since: r.requestedAt ?? r.createdAt, waitingOn: "CLIENT", targetId: r.id, href: `/auftraege/${b.orderId}/freigaben/${r.id}` });
       } else {
         // Der Kunde hat entschieden und Änderungen gewünscht. Liegt die neue Version schon wieder
         // zur Freigabe vor, trägt die neue Freigabe die Blockierung – sonst ist die Agentur am Zug.
         const reworking = r.items.some((i) => i.decision === "CHANGES_REQUESTED" && i.proofVersion.proof.status !== "APPROVED" && i.proofVersion.proof.status !== "IN_REVIEW");
-        if (reworking) out.push({ ...base, kind: "APPROVAL", reason: `Änderungswunsch noch nicht umgesetzt: ${r.title}`, since: r.completedAt ?? r.requestedAt ?? r.createdAt, waitingOn: "AGENCY", targetId: r.id, href: `/auftraege/${b.orderId}/freigaben/${r.id}` });
+        if (reworking) out.push({ ...base, kind: "APPROVAL", subject: r.title, causeStatus: "CHANGES_REQUESTED", reason: `Änderungswunsch noch nicht umgesetzt: ${r.title}`, since: r.completedAt ?? r.requestedAt ?? r.createdAt, waitingOn: "AGENCY", targetId: r.id, href: `/auftraege/${b.orderId}/freigaben/${r.id}` });
       }
     } else if (b.briefing) {
-      out.push({ ...base, kind: "BRIEFING", reason: b.briefing.status === "DRAFT" ? "Briefing ist noch nicht versendet" : "Briefing ist noch nicht abgesendet", since: b.briefing.sentAt ?? b.briefing.createdAt, waitingOn: b.briefing.status === "DRAFT" ? "AGENCY" : "CLIENT", targetId: b.briefing.id, href: `/auftraege/${b.orderId}/material#briefing` });
+      out.push({ ...base, kind: "BRIEFING", subject: b.briefing.title, causeStatus: b.briefing.status, reason: b.briefing.status === "DRAFT" ? "Briefing ist noch nicht versendet" : "Briefing ist noch nicht abgesendet", since: b.briefing.sentAt ?? b.briefing.createdAt, waitingOn: b.briefing.status === "DRAFT" ? "AGENCY" : "CLIENT", targetId: b.briefing.id, href: `/auftraege/${b.orderId}/material#briefing` });
     }
   }
   return out;

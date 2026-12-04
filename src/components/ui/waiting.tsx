@@ -26,25 +26,21 @@ const ACTION: Record<WaitingItem["kind"], Record<WaitingItem["waitingOn"], strin
   BRIEFING: { CLIENT: "Briefing ansehen", AGENCY: "Briefing senden" },
 };
 
-function affects(item: WaitingItem): string | null {
-  if (item.taskTitle && item.milestoneTitle) return `${item.taskTitle} · ${item.milestoneTitle}${item.milestoneDate ? ` am ${formatDayShort(item.milestoneDate)}` : ""}`;
-  if (item.taskTitle) return item.taskTitle;
-  if (item.milestoneTitle) return `${item.milestoneTitle}${item.milestoneDate ? ` am ${formatDayShort(item.milestoneDate)}` : ""}`;
-  return null;
-}
-
 /** Mehrere Blockierungen mit derselben Ursache werden zu einer Zeile: eine Ursache, mehrere Betroffene. */
 function mergeByCause(items: WaitingItem[]) {
-  const map = new Map<string, { item: WaitingItem; blocked: string[] }>();
+  const map = new Map<string, { item: WaitingItem; tasks: string[]; milestones: string[] }>();
   for (const item of items) {
     const key = `${item.href}|${item.reason}`;
-    const entry = map.get(key) ?? { item, blocked: [] };
-    const what = affects(item);
-    if (what && !entry.blocked.includes(what)) entry.blocked.push(what);
+    const entry = map.get(key) ?? { item, tasks: [], milestones: [] };
+    if (item.taskTitle && !entry.tasks.includes(item.taskTitle)) entry.tasks.push(item.taskTitle);
+    const milestone = item.milestoneTitle ? `${item.milestoneTitle}${item.milestoneDate ? ` am ${formatDayShort(item.milestoneDate)}` : ""}` : null;
+    if (milestone && !entry.milestones.includes(milestone)) entry.milestones.push(milestone);
     if (item.since < entry.item.since) entry.item = { ...entry.item, since: item.since };
     map.set(key, entry);
   }
-  return Array.from(map.values()).sort((a, b) => a.item.since.getTime() - b.item.since.getTime());
+  return Array.from(map.values())
+    .map(({ item, tasks, milestones }) => ({ item, blocked: [...tasks, ...milestones.filter((m) => !tasks.some((t) => m.startsWith(t)))] }))
+    .sort((a, b) => a.item.since.getTime() - b.item.since.getTime());
 }
 
 function Group({ title, items, today, tone }: { title: string; items: WaitingItem[]; today: Date; tone: "client" | "agency" }) {
@@ -74,7 +70,7 @@ function Group({ title, items, today, tone }: { title: string; items: WaitingIte
                     {(blocked.length > 0 || item.contact) && " · "}
                   </>
                 )}
-                {blocked.length > 0 && <>blockiert {blocked.join("; ")}</>}
+                {blocked.length > 0 && <>hält auf: {blocked.join(", ")}</>}
                 {item.contact && (
                   <>
                     {blocked.length > 0 && " · "}
@@ -97,12 +93,12 @@ function Group({ title, items, today, tone }: { title: string; items: WaitingIte
  * „Wer wartet auf wen?“ – getrennt nach der Seite, die am Zug ist, mit Grund, Dauer,
  * Betroffenem und dem direkten Weg zur Ursache.
  */
-export function WaitingList({ items, today, empty }: { items: WaitingItem[]; today: Date; empty?: string }) {
+export function WaitingList({ items, today, empty, stacked = false }: { items: WaitingItem[]; today: Date; empty?: string; /** Für schmale Spalten: beide Gruppen untereinander. */ stacked?: boolean }) {
   const onAgency = items.filter((i) => i.waitingOn === "AGENCY");
   const onClient = items.filter((i) => i.waitingOn === "CLIENT");
   if (items.length === 0) return <p className="text-sm text-ink-mute">{empty ?? "Niemand wartet – nichts ist blockiert."}</p>;
   return (
-    <div className={`grid gap-x-10 gap-y-6 ${onAgency.length > 0 && onClient.length > 0 ? "lg:grid-cols-2" : ""}`}>
+    <div className={`grid gap-x-10 gap-y-6 ${!stacked && onAgency.length > 0 && onClient.length > 0 ? "lg:grid-cols-2" : ""}`}>
       <Group title="Der Kunde wartet auf uns" items={onAgency} today={today} tone="agency" />
       <Group title="Wir warten auf den Kunden" items={onClient} today={today} tone="client" />
     </div>
