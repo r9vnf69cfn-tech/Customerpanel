@@ -310,7 +310,7 @@ export default async function NewOrderPage({ searchParams }: { searchParams: Pro
           </div>
         </PlanForm>
 
-        <div className="min-w-0 xl:border-l xl:border-line xl:pl-10">
+        <div id="vorschau" className="min-w-0 xl:border-l xl:border-line xl:pl-10">
           <Section title="Vorschau der Akte" description={plan ? "Noch ist nichts gespeichert. So entsteht der Auftrag aus den heute veröffentlichten Vorlagen." : undefined}>
             {!company ? (
               <p className="border-y border-line py-8 text-base text-ink-mute">Wählen Sie zuerst den Kunden. Preise, vorhandene Zugänge und bekannte Angaben hängen von ihm ab.</p>

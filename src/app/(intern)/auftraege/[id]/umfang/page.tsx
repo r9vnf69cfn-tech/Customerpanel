@@ -186,16 +186,22 @@ export default async function OrderScopePage({ params, searchParams }: { params:
         }
         actions={
           perms.finance && (
-            <p className="num text-right text-sm text-ink-mute">
+            <p className="text-sm text-ink-mute sm:text-right">
               {originalCents + changeCents > 0 && (
                 <>
-                  <span className="text-ink">{formatMoney(originalCents + changeCents)}</span> einmalig{changeCents > 0 ? ` (davon ${formatMoney(changeCents)} aus Nachträgen)` : ""}
+                  <span className="num text-ink">{formatMoney(originalCents + changeCents)}</span> einmalig
+                  {changeCents > 0 && (
+                    <>
+                      {" "}
+                      (davon <span className="num">{formatMoney(changeCents)}</span> aus Nachträgen)
+                    </>
+                  )}
                 </>
               )}
               {originalCents + changeCents > 0 && monthlyCents > 0 && " · "}
               {monthlyCents > 0 && (
                 <>
-                  <span className="text-ink">{formatMoney(monthlyCents)}</span> monatlich
+                  <span className="num text-ink">{formatMoney(monthlyCents)}</span> monatlich
                 </>
               )}
               <span className="block text-xs">netto, ohne Werbebudget</span>
@@ -365,9 +371,13 @@ export default async function OrderScopePage({ params, searchParams }: { params:
                   <p className="text-ink [overflow-wrap:anywhere]">{m.title}</p>
                   <p className="text-xs text-ink-mute">{m.mediaPayer === "VIA_AGENCY" ? "Wird über die Agentur bezahlt und als durchlaufender Posten weiterberechnet." : "Zahlt der Kunde direkt an die Plattform. Steht auf keiner Rechnung der Agentur."}</p>
                 </div>
-                <p className="num text-base text-ink">
-                  {formatMoney(m.netCents)} <span className="text-sm text-ink-mute">{BILLING_MODE[m.billing]}, geplant</span>
-                </p>
+                {perms.finance ? (
+                  <p className="num text-base text-ink">
+                    {formatMoney(m.netCents)} <span className="text-sm text-ink-mute">{BILLING_MODE[m.billing]}, geplant</span>
+                  </p>
+                ) : (
+                  <p className="text-sm text-ink-mute">{BILLING_MODE[m.billing]}, geplant</p>
+                )}
               </li>
             ))}
           </ul>

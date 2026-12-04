@@ -85,7 +85,10 @@ const choose = (page, title, label) => section(page, title).locator("label", { h
 async function sendDecision(page, { twice = false, picture: name } = {}) {
   await page.click("button:has-text('Prüfen und absenden')");
   await page.waitForSelector(OPEN);
-  if (name) await snap(page, name, { fullPage: false });
+  if (name) {
+    await page.waitForTimeout(500); // der Dialog fährt von unten ein
+    await snap(page, name, { fullPage: false });
+  }
   const summary = await page.locator(OPEN).innerText();
   const send = page.locator(`${OPEN} button:has-text("Verbindlich absenden")`);
   if (twice) await send.dblclick();

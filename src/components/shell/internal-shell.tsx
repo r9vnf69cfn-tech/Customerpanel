@@ -2,12 +2,14 @@ import type { ReactNode } from "react";
 import type { CaptureKind } from "@/components/shell/capture-kinds";
 import { CommandPalette, type PaletteLink } from "@/components/shell/command-palette";
 import { QuickCapture } from "@/components/shell/quick-capture";
+import { TimerChip } from "@/components/shell/timer-chip";
 import { TopBar, type NavEntry } from "@/components/shell/top-bar";
 import { isoDay, today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hasPermission, ROLE_LABELS } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
 import { getAgency } from "@/lib/settings";
+import { runningTimer, timerMinutes } from "@/server/time";
 
 /** Welche Bereiche eine Rolle in der Navigation sieht. */
 export function navigationFor(user: SessionUser): { main: NavEntry[]; more: NavEntry[] } {
@@ -38,7 +40,12 @@ export function captureKindsFor(user: SessionUser): CaptureKind[] {
 }
 
 export async function InternalShell({ user, children }: { user: SessionUser; children: ReactNode }) {
-  const [agency, unread] = await Promise.all([getAgency(), db.notification.count({ where: { userId: user.id, readAt: null } })]);
+  const [agency, unread, timer] = await Promise.all([
+    getAgency(),
+    db.notification.count({ where: { userId: user.id, readAt: null } }),
+    // Die eigene laufende Zeitmessung bleibt auf jeder Seite sichtbar und stoppbar.
+    hasPermission(user, "time.track") ? runningTimer(db, user.id) : null,
+  ]);
   const { main, more } = navigationFor(user);
   const captures = captureKindsFor(user);
   const links: PaletteLink[] = [
@@ -58,6 +65,14 @@ export async function InternalShell({ user, children }: { user: SessionUser; chi
         testMode={agency.testMode}
         tools={
           <>
+            {timer?.startedAt && (
+              <TimerChip
+                key={timer.id}
+                startedAt={timer.startedAt.toISOString()}
+                elapsedMinutes={timerMinutes(timer.startedAt)}
+                label={[timer.description, timer.order?.number].filter(Boolean).join(" · ") || "ohne Beschreibung"}
+              />
+            )}
             <CommandPalette links={links} captures={captures} />
             <QuickCapture kinds={captures} today={isoDay(today())} userId={user.id} />
           </>

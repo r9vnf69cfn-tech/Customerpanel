@@ -178,6 +178,11 @@ export async function runningTimer(client: Db, userId: string) {
   });
 }
 
+/** Gemessene Dauer in vollen Minuten – vom Start bis jetzt (oder bis zum angegebenen Ende). */
+export function timerMinutes(startedAt: Date | null, end: Date = new Date()): number {
+  return startedAt ? Math.max(0, Math.floor((end.getTime() - startedAt.getTime()) / 60000)) : 0;
+}
+
 /** Je Person läuft höchstens eine Messung: Start und Stopp derselben Person laufen nacheinander. */
 async function lockTimers(tx: Tx, userId: string) {
   await tx.$queryRaw`SELECT id FROM "User" WHERE id = ${userId} FOR NO KEY UPDATE`;

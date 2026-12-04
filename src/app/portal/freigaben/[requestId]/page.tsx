@@ -142,7 +142,7 @@ export default async function PortalApprovalPage({ params, searchParams }: { par
           <State tone={state.tone}>{state.label}</State>
           {open && request.dueDate && (
             <span className={`num whitespace-normal ${overdue ? "font-medium text-red" : "text-ink-soft"}`}>
-              {overdue ? "Frist abgelaufen · erbeten" : "Erbeten"} bis {formatDayWeekday(request.dueDate)} · {relativeDay(request.dueDate, now)}
+              Erbeten bis {formatDayWeekday(request.dueDate)} · {relativeDay(request.dueDate, now)}
             </span>
           )}
           {!open && request.completedAt && <span className="num text-ink-mute">{formatInstant(request.completedAt)}</span>}

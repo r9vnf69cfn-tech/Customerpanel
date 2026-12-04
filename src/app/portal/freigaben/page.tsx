@@ -63,7 +63,7 @@ export default async function PortalApprovalsPage() {
                           </span>
                           {row.dueDate && (
                             <span className={`num mt-0.5 block whitespace-normal text-sm ${overdue ? "font-medium text-red" : "text-ink-soft"}`}>
-                              {overdue ? "Frist abgelaufen · erbeten" : "Erbeten"} bis {formatDayWeekday(row.dueDate)} · {relativeDay(row.dueDate, now)}
+                              Erbeten bis {formatDayWeekday(row.dueDate)} · {relativeDay(row.dueDate, now)}
                             </span>
                           )}
                         </span>

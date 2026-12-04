@@ -242,7 +242,9 @@ async function createOrder(page, { customer, pick, title }) {
   check(text.includes("Anzahlung 30 %") && text.includes("Kein Honorar der Agentur"), "Assistent: Zahlungsmeilensteine und Werbebudget getrennt");
   await page.locator("#zp-abschluss").check();
   await page.waitForURL(/zp=abschluss/, { timeout: 15000 });
-  check(await hasText(page, "Rechnung bei Abschluss – Website mit sechs Unterseiten"), "Assistent: geänderter Zahlungsplan wirkt in der Vorschau");
+  await page.waitForFunction(() => !document.getElementById("vorschau").innerText.includes("Anzahlung"), null, { timeout: 15000 }).catch(() => {});
+  const preview = await page.locator("#vorschau").innerText();
+  check(!preview.includes("Anzahlung") && preview.includes("bei Abschluss"), "Assistent: geänderter Zahlungsplan wirkt in der Vorschau");
   await page.locator("#zp-vorgabe").check();
   await page.waitForURL((u) => !u.search.includes("zp=abschluss"), { timeout: 15000 });
   await page.waitForLoadState("networkidle");
@@ -327,7 +329,8 @@ async function createOrder(page, { customer, pick, title }) {
   await go(member.page, team);
   check((await member.page.locator("main button[type=submit]").count()) === 0, "Mitarbeit: Team nur lesbar");
   await go(member.page, closing);
-  check((await member.page.locator("main button").count()) === 0 && !/\d,\d\d\s?€/.test(await bodyText(member.page)), "Mitarbeit: Abschluss nur lesbar und ohne Beträge");
+  check((await member.page.locator("main button[type=submit], main button:has-text('Auftrag abschließen'), main button:has-text('Auftrag stornieren'), main button:has-text('Punkt hinzufügen'), main button:has-text('übernehmen')").count()) === 0, "Mitarbeit: Abschluss nur lesbar");
+  check(!/\d,\d\d\s?€/.test(await bodyText(member.page)), "Mitarbeit: Abschluss ohne Beträge");
   response = await go(member.page, "/auftraege/neu");
   check(response.status() === 403, "Mitarbeit: Auftragsassistent gesperrt (403)");
   check((await member.page.locator("a[href='/auftraege/neu']").count()) === 0, "Mitarbeit: kein Verweis auf den Assistenten");

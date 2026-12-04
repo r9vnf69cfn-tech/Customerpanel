@@ -250,7 +250,7 @@ export function QuoteSheet({ versionId, items, generalQuestions, open, mayAccept
         </dl>
         {(paymentPlan.length > 0 || paymentTermDays > 0) && (
           <p className="mt-3 text-sm text-ink-mute [overflow-wrap:anywhere]">
-            {paymentPlan.length > 0 && <>Zahlungsplan für einmalige Leistungen: {paymentPlan.map((step) => `${formatPercent(step.percentBp)} ${step.when}`).join(", ")}. </>}
+            {paymentPlan.length > 0 && <>Zahlungsplan für einmalige Leistungen: {paymentPlan.map((step) => (step.when.includes("%") ? step.when : `${formatPercent(step.percentBp)} ${step.when}`)).join(", ")}. </>}
             Zahlungsziel {paymentTermDays} Tage nach Rechnung.
           </p>
         )}
