@@ -1,0 +1,19 @@
+node_modules/
+.next/
+out/
+coverage/
+next-env.d.ts
+*.tsbuildinfo
+.env
+.env.local
+.env.*.local
+# Erzeugter Prisma-Client
+src/generated/
+# Privater Dateispeicher und Sicherungen (niemals einchecken)
+storage/*
+!storage/.gitkeep
+backups/
+# Testartefakte
+e2e/.artifacts/
+.DS_Store
+npm-debug.log*
