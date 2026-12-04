@@ -30,9 +30,33 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Bereich | Umgesetzt | Geprüft |
 | --- | --- | --- |
 | Rahmen, Navigation nach Rolle, Testbetrieb-Hinweis | ja | Sichtprüfung |
+| Kopfleiste: Befehlssuche (Strg/⌘ + K, „/“), Schnellerfassung (Telefonnotiz, Aufgabe, Zeit, Kundenwunsch, Ausgabe, Zahlungseingang) | ja | `e2e/kopfleiste.cjs`, Desktop/Smartphone |
+| Globale Suche mit Zugriffsfiltern je Gruppe | ja | `tests/suche.test.ts`, `e2e/kopfleiste.cjs` |
+| Eingang: ungelesen/alle, nach Art, gebündelte Ereignisse | ja | Sichtprüfung Desktop/Smartphone |
+| Heute: nächste Entscheidung, Tagesplan, „Wer wartet auf wen?“, gefährdete Meilensteine, 30-Tage-Vorschau, Auslastung | ja | Sichtprüfung Desktop/Smartphone |
 | Auftragsliste mit Filtern und gespeicherten Ansichten | ja | Sichtprüfung Desktop/Smartphone |
 | Auftragsakte: Kopf, aktueller Arbeitsschritt, Übersicht | ja | Sichtprüfung Desktop/Smartphone |
+| Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | – |
+| Bereichsnavigation Vertrieb, Finanzen, Berichte; Rahmen der Einstellungen | ja | – |
+
+## In Arbeit
+
+- Etappe 1: Angebotseditor und Angebots-PDF · Rechnungen, Zahlungen, Erinnerungen · Leistungskatalog,
+  Preisversionen, Pakete · Kundenakte mit Einladungen
+- Etappe 2: Kundenportal (Start, Auftrag, Briefing, Material, Konto) · Aufgaben in Liste, Board und
+  Kalender mit Terminverschiebung als Vorschau · Material, Briefing, Zugänge, Rückfragen, Dateien,
+  Verlauf · Freigabecenter intern und im Portal
 
 ## Offen
 
-Siehe Abschnitte unten – wird je Etappe fortgeschrieben.
+- Etappe 2: Umfang und Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent ·
+  Pipeline, Anfragen, Anfrageformular, Gesprächsleitfäden, Vertriebsauswertung, Angebotsportal
+- Etappe 3: Google Ads, Meta Ads, CSV-Import · Website, Support, Pflege · Betreuung, Verträge,
+  Zeiten, Timer, Kontingente · Kalender, Kapazität
+- Etappe 4: Berichte und Agenturauswertung · Regeln, Integrationen, Zeitgeber, eingehende
+  E-Mails, Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Einstellungen (Agentur,
+  Dokumente, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor, Testpostfach, Protokoll, Daten) ·
+  Ausgaben, Liquidität, Buchhaltungsexport · Sicherung, Wiederherstellung, Kundenexport,
+  Archivierung, Offboarding
+- Abschluss: Abnahmetests 2, 3, 4, 5, 11, 12, 13, 14 · Browserdurchlauf der fünf Kernansichten ·
+  Start- und Betriebsanleitung · Produktionsbuild
