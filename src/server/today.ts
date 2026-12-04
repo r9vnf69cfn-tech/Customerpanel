@@ -1,14 +1,14 @@
 import "server-only";
 import { companyScope, orderScope } from "@/lib/access";
-import { addDays, clock, daysBetween, formatDayShort, isWeekend, isoDay, isoWeek, relativeDay, startOfWeek, toDay, today as todayFn, zonedInstant } from "@/lib/dates";
+import { addDays, clock, daysBetween, formatDayShort, isoDay, relativeDay, toDay, today as todayFn, zonedInstant } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { formatMoney } from "@/lib/money";
 import { hasPermission } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
-import { getHolidaySet } from "@/lib/settings";
 import type { Prisma } from "@/generated/prisma/client";
 import { dueReminders, openCents } from "@/server/billing";
 import { openBlockers, type OpenBlocker } from "@/server/blockers";
+import { loadCapacity, totalsByWeek, type CapacityWeekTotal } from "@/server/capacity";
 
 // Tagesansicht.
 //
@@ -74,16 +74,8 @@ export interface PreviewEntry {
   amountCents: number | null;
 }
 
-export interface CapacityWeek {
-  weekStart: Date;
-  week: number;
-  availableMinutes: number;
-  plannedMinutes: number;
-  /** Fällige Aufgaben ohne Aufwandsschätzung – sie fehlen in der Rechnung. */
-  unestimated: number;
-  /** Personen, deren Woche über 100 % verplant ist. */
-  overbooked: string[];
-}
+/** Summe je Woche: verfügbar, verplant, Aufgaben ohne Schätzung, überbuchte Personen. */
+export type CapacityWeek = CapacityWeekTotal;
 
 export interface TodayWaiting extends OpenBlocker {
   order: { label: string; href: string };
@@ -551,45 +543,10 @@ export async function loadToday(user: SessionUser, options: { scope?: TodayScope
   preview.sort((a, b) => a.day.getTime() - b.day.getTime() || a.kind.localeCompare(b.kind));
 
   // ── Auslastung ────────────────────────────────────────────────────────────
+  // Dieselbe Rechnung wie unter Kalender › Auslastung (`@/server/capacity`).
   let capacity: CapacityWeek[] | null = null;
   if (scope === "ich" || hasPermission(user, "capacity.view")) {
-    const people = await db.user.findMany({
-      where: scope === "ich" ? { id: user.id } : { active: true, role: { in: ["OWNER", "PROJECT_LEAD", "STAFF"] } },
-      select: { id: true, name: true, weeklyMinutes: true, absences: { where: { toDate: { gte: today }, fromDate: { lte: previewEnd } }, select: { fromDate: true, toDate: true } } },
-    });
-    const holidays = await getHolidaySet();
-    const firstWeek = startOfWeek(today);
-    const lastDay = addDays(firstWeek, 4 * 7 - 1);
-    const [load, reservations] = await Promise.all([
-      db.task.findMany({ where: { assigneeId: { in: people.map((p) => p.id) }, status: { in: [...OPEN_TASK] }, dueDate: { gte: firstWeek, lte: lastDay } }, select: { assigneeId: true, dueDate: true, estimateMinutes: true } }),
-      db.capacityReservation.findMany({ where: { userId: { in: people.map((p) => p.id) }, weekStart: { gte: firstWeek, lte: lastDay } }, select: { userId: true, weekStart: true, minutes: true } }),
-    ]);
-    capacity = [];
-    for (let w = 0; w < 4; w++) {
-      const weekStart = addDays(firstWeek, w * 7);
-      const weekEnd = addDays(weekStart, 6);
-      let available = 0;
-      let planned = 0;
-      let unestimated = 0;
-      const overbooked: string[] = [];
-      for (const person of people) {
-        let workDays = 0;
-        for (let d = 0; d < 7; d++) {
-          const date = addDays(weekStart, d);
-          if (isWeekend(date) || holidays.has(isoDay(date))) continue;
-          if (person.absences.some((a) => a.fromDate <= date && a.toDate >= date)) continue;
-          workDays++;
-        }
-        const personAvailable = Math.round((person.weeklyMinutes * workDays) / 5);
-        const personTasks = load.filter((t) => t.assigneeId === person.id && t.dueDate! >= weekStart && t.dueDate! <= weekEnd);
-        const personPlanned = personTasks.reduce((sum, t) => sum + (t.estimateMinutes ?? 0), 0) + reservations.filter((r) => r.userId === person.id && isoDay(r.weekStart) === isoDay(weekStart)).reduce((sum, r) => sum + r.minutes, 0);
-        unestimated += personTasks.filter((t) => t.estimateMinutes == null).length;
-        available += personAvailable;
-        planned += personPlanned;
-        if (personPlanned > personAvailable && personPlanned > 0) overbooked.push(person.name);
-      }
-      capacity.push({ weekStart, week: isoWeek(weekStart), availableMinutes: available, plannedMinutes: planned, unestimated, overbooked });
-    }
+    capacity = totalsByWeek(await loadCapacity(user, { from: today, weeks: 4, userIds: scope === "ich" ? [user.id] : undefined }));
   }
 
   return { today, scope, canTeam, days, decisions, overdue, plan, waiting, risks, preview, capacity };

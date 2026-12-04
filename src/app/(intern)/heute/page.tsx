@@ -247,7 +247,12 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
 
             {data.capacity && (
               <div className="mt-6">
-                <h3 className="label">{data.scope === "team" ? "Auslastung des Teams" : "Meine Auslastung"}</h3>
+                <div className="flex items-baseline justify-between gap-3">
+                  <h3 className="label">{data.scope === "team" ? "Auslastung des Teams" : "Meine Auslastung"}</h3>
+                  <Link href="/kalender/auslastung" className="link text-xs">
+                    {data.scope === "team" ? "Je Person ansehen" : "Wochen ansehen"}
+                  </Link>
+                </div>
                 <ul className="mt-1.5">
                   {data.capacity.map((week) => {
                     const pct = week.availableMinutes > 0 ? Math.round((week.plannedMinutes / week.availableMinutes) * 100) : null;
@@ -268,7 +273,7 @@ export default async function TodayPage({ searchParams }: { searchParams: Promis
                     );
                   })}
                 </ul>
-                <p className="mt-1.5 text-xs text-ink-mute">Geschätzter Aufwand der in der Woche fälligen Aufgaben, gemessen an der Arbeitszeit ohne Abwesenheiten und Feiertage.</p>
+                <p className="mt-1.5 text-xs text-ink-mute">Geschätzter Aufwand der fälligen Aufgaben plus reservierte Zeit, gemessen an der Arbeitszeit ohne Abwesenheiten und Feiertage. Überfälliges zählt in die laufende Woche.</p>
               </div>
             )}
           </section>

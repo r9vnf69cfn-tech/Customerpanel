@@ -1,0 +1,200 @@
+import type { Metadata } from "next";
+import Link from "next/link";
+import { notFound } from "next/navigation";
+import { Dialog, DialogActions } from "@/components/ui/dialog";
+import { ActionForm, Field, SubmitButton } from "@/components/ui/form";
+import { Icon } from "@/components/ui/icons";
+import { Fact, PageHeader, Section, State } from "@/components/ui/page";
+import { companyScope, orderScope } from "@/lib/access";
+import { clock, formatDayLong, isoDay, toDay } from "@/lib/dates";
+import { db } from "@/lib/db";
+import { formatDuration } from "@/lib/money";
+import { hasPermission } from "@/lib/permissions";
+import { requireStaff } from "@/lib/session";
+import { parseAgenda, parseParticipants } from "@/server/meetings";
+import { cancelMeetingAction, updateMeetingAction } from "../../actions";
+import { MeetingForm } from "../../meeting-form";
+
+export const metadata: Metadata = { title: "Besprechung" };
+
+const STATUS: Record<string, { label: string; tone: "info" | "ok" | "neutral" }> = {
+  PLANNED: { label: "geplant", tone: "info" },
+  HELD: { label: "hat stattgefunden", tone: "ok" },
+  CANCELLED: { label: "abgesagt", tone: "neutral" },
+};
+
+const OUTCOME_LABEL: Record<string, string> = { DECISION: "Entscheidung", TASK: "Aufgabe", COMMITMENT: "Zusage", NOTE: "Notiz" };
+
+export default async function MeetingPage({ params }: { params: Promise<{ id: string }> }) {
+  const user = await requireStaff();
+  const { id } = await params;
+  const meeting = await db.meeting.findFirst({
+    where: { id, OR: [{ order: orderScope(user) }, { orderId: null, company: companyScope(user) }, { ownerUserId: user.id }] },
+    include: { order: { select: { id: true, number: true, title: true } }, company: { select: { id: true, name: true } } },
+  });
+  if (!meeting) notFound();
+
+  const participants = parseParticipants(meeting.participants);
+  const agenda = parseAgenda(meeting.agenda);
+  const outcomes = Array.isArray(meeting.outcomes) ? (meeting.outcomes as { kind?: string; text?: string }[]).filter((o) => typeof o?.text === "string" && o.text) : [];
+  const canEdit = meeting.status === "PLANNED" && (meeting.ownerUserId === user.id || hasPermission(user, "orders.manage"));
+  const [staff, contacts, owner] = await Promise.all([
+    canEdit ? db.user.findMany({ where: { active: true, role: { not: "CLIENT" } }, orderBy: { name: "asc" }, select: { id: true, name: true } }) : Promise.resolve([]),
+    canEdit && meeting.companyId ? db.contact.findMany({ where: { companyId: meeting.companyId, archivedAt: null }, orderBy: [{ lastName: "asc" }], select: { id: true, firstName: true, lastName: true, position: true } }) : Promise.resolve([]),
+    meeting.ownerUserId ? db.user.findUnique({ where: { id: meeting.ownerUserId }, select: { name: true } }) : Promise.resolve(null),
+  ]);
+  const day = toDay(meeting.scheduledAt);
+  const end = new Date(meeting.scheduledAt.getTime() + meeting.durationMinutes * 60000);
+  const status = STATUS[meeting.status] ?? STATUS.PLANNED;
+  const client = participants.filter((p) => p.kind === "Kunde");
+  const agency = participants.filter((p) => p.kind === "Agentur");
+
+  return (
+    <div className="max-w-4xl">
+      <Link href={`/kalender?monat=${isoDay(day).slice(0, 7)}#tag-${isoDay(day)}`} className="mb-4 inline-flex items-center gap-1.5 text-sm text-ink-mute hover:text-ink">
+        <Icon name="arrow-left" size={12} /> Kalender
+      </Link>
+      <PageHeader
+        eyebrow="Besprechung"
+        title={meeting.title}
+        description={
+          <span className="num">
+            {formatDayLong(day)}, {clock(meeting.scheduledAt)}–{clock(end)} Uhr
+          </span>
+        }
+        actions={
+          canEdit ? (
+            <>
+              <Dialog trigger={<><Icon name="edit" size={13} /> Besprechung ändern</>} title="Besprechung ändern" wide>
+                <MeetingForm
+                  action={updateMeetingAction}
+                  values={{
+                    meetingId: meeting.id,
+                    title: meeting.title,
+                    day: isoDay(day),
+                    time: clock(meeting.scheduledAt),
+                    duration: meeting.durationMinutes,
+                    location: meeting.location ?? "",
+                    userIds: agency.flatMap((p) => (p.userId ? [p.userId] : [])),
+                    contactIds: client.flatMap((p) => (p.contactId ? [p.contactId] : [])),
+                    agenda: agenda.map((a) => a.title),
+                    customerVisible: meeting.customerVisible,
+                    ownerUserId: meeting.ownerUserId,
+                  }}
+                  staff={staff}
+                  contacts={contacts.map((c) => ({ id: c.id, name: `${c.firstName} ${c.lastName}`, position: c.position }))}
+                  submit="Änderungen speichern"
+                />
+              </Dialog>
+              <Dialog trigger="Absagen" triggerClassName="btn btn-quiet" title="Besprechung absagen" description="Die internen Teilnehmenden erfahren davon im Eingang. Den Kunden informieren Sie selbst.">
+                <ActionForm action={cancelMeetingAction}>
+                  <input type="hidden" name="meetingId" value={meeting.id} />
+                  <Field label="Grund" name="reason" maxLength={300} autoComplete="off" data-autofocus />
+                  <DialogActions>
+                    <SubmitButton className="btn btn-danger">Besprechung absagen</SubmitButton>
+                  </DialogActions>
+                </ActionForm>
+              </Dialog>
+            </>
+          ) : undefined
+        }
+      />
+
+      <dl className="mb-8 grid gap-x-8 gap-y-4 border-y border-line py-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Fact label="Zustand">
+          <State tone={status.tone}>{status.label}</State>
+        </Fact>
+        <Fact label="Dauer">
+          <span className="num">{formatDuration(meeting.durationMinutes)}</span>
+        </Fact>
+        <Fact label="Ort">{meeting.location || "–"}</Fact>
+        <Fact label="Verantwortlich">{owner?.name ?? "–"}</Fact>
+        <Fact label="Auftrag" className="sm:col-span-2">
+          {meeting.order ? (
+            <Link href={`/auftraege/${meeting.order.id}`} className="link">
+              {meeting.order.number} · {meeting.order.title}
+            </Link>
+          ) : (
+            "–"
+          )}
+        </Fact>
+        <Fact label="Kunde">
+          {meeting.company ? (
+            <Link href={`/kunden/${meeting.company.id}`} className="link">
+              {meeting.company.name}
+            </Link>
+          ) : (
+            "intern"
+          )}
+        </Fact>
+        <Fact label="Im Kundenportal">{meeting.company ? (meeting.customerVisible ? "als Termin sichtbar" : "nicht sichtbar") : "–"}</Fact>
+      </dl>
+
+      <div className="grid gap-x-12 gap-y-8 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <Section title="Gesprächspunkte">
+          {agenda.length === 0 ? (
+            <p className="text-sm text-ink-mute">Noch keine Gesprächspunkte.{canEdit ? " Über „Besprechung ändern“ ergänzen Sie sie." : ""}</p>
+          ) : (
+            <ol className="border-t border-line">
+              {agenda.map((point, index) => (
+                <li key={index} className="flex items-baseline gap-3 border-b border-line py-2">
+                  <span className="num w-5 flex-none text-right text-sm text-ink-faint">{index + 1}</span>
+                  <span className={`min-w-0 flex-1 [overflow-wrap:anywhere] ${point.done ? "text-ink-mute" : ""}`}>{point.title}</span>
+                  {point.done && <span className="text-xs text-ink-mute">besprochen</span>}
+                </li>
+              ))}
+            </ol>
+          )}
+        </Section>
+
+        <Section title="Teilnehmende">
+          {participants.length === 0 ? (
+            <p className="text-sm text-ink-mute">Niemand eingetragen.</p>
+          ) : (
+            <div className="space-y-4">
+              {[
+                { label: meeting.company?.name ?? "Kunde", list: client },
+                { label: "Agentur", list: agency },
+              ]
+                .filter((group) => group.list.length > 0)
+                .map((group) => (
+                  <div key={group.label}>
+                    <p className="label mb-1">{group.label}</p>
+                    <ul className="text-base">
+                      {group.list.map((p, index) => (
+                        <li key={index} className="[overflow-wrap:anywhere]">
+                          {p.name}
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                ))}
+            </div>
+          )}
+        </Section>
+      </div>
+
+      {(meeting.protocol || outcomes.length > 0) && (
+        <div className="mt-10 grid gap-x-12 gap-y-8 border-t border-line-strong pt-6 md:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+          {meeting.protocol && (
+            <Section title="Protokoll">
+              <p className="prose-plain leading-relaxed">{meeting.protocol}</p>
+            </Section>
+          )}
+          {outcomes.length > 0 && (
+            <Section title="Ergebnisse">
+              <ul className="border-t border-line">
+                {outcomes.map((outcome, index) => (
+                  <li key={index} className="border-b border-line py-2">
+                    <p className="label">{OUTCOME_LABEL[outcome.kind ?? ""] ?? "Ergebnis"}</p>
+                    <p className="[overflow-wrap:anywhere]">{outcome.text}</p>
+                  </li>
+                ))}
+              </ul>
+            </Section>
+          )}
+        </div>
+      )}
+    </div>
+  );
+}
