@@ -74,8 +74,9 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## Offen
 
-- Etappe 4: Daten (Kundenexport,
-  Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
+- Archivierte Aufträge sind in der Auftragsliste ausgeblendet; „Heute“, Suche und Berichte
+  filtern noch nicht nach dem Archiv.
+- Anonymisierung eines Kunden ist nur am Protokolleintrag erkennbar (kein eigenes Feld).
 - Bekannte Lücken im Umgesetzten: Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
 - Nicht gegen echte Dienste geprüft (brauchen Zugangsdaten): Abruf bei Google Ads und Meta

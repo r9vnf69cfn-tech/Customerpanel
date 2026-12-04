@@ -21,6 +21,10 @@
     "db:reset": "prisma migrate deploy && tsx --require ./scripts/register-server.cjs prisma/seed.ts",
     "db:new-migration": "bash scripts/new-migration.sh",
     "jobs": "tsx --require ./scripts/register-server.cjs scripts/jobs.ts",
+    "owner": "tsx --require ./scripts/register-server.cjs scripts/create-owner.ts",
+    "backup": "bash scripts/backup.sh",
+    "restore": "bash scripts/restore.sh",
+    "check-links": "node scripts/check-links.cjs",
     "e2e": "node e2e/run.cjs"
   },
   "dependencies": {

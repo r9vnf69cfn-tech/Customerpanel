@@ -45,8 +45,10 @@ Die Betriebsart entscheidet, ob E-Mails das System verlassen.
   hinterlegt und geprüft). Fehlt eines von beiden, bleibt es beim Testpostfach.
 
 `npm run db:seed` löscht alle Daten und ist bei `APP_MODE=live` gesperrt. Eine Produktivinstallation
-beginnt mit einer leeren, migrierten Datenbank; das erste Inhaberkonto und die Agenturdaten müssen
-derzeit einmalig per Skript oder aus den angepassten Demodaten entstehen (siehe „Offen“ in `BACKLOG.md`).
+beginnt mit einer leeren, migrierten Datenbank (`npm run db:migrate`). Das erste Inhaberkonto entsteht mit
+`OWNER_PASSWORD='…' npm run owner -- "Vorname Nachname" name@firma.de`; das Skript legt nur an, solange
+es noch kein Inhaberkonto gibt. Stammdaten, Leistungen und Vorlagen pflegt die Inhaberin danach in den
+Einstellungen – Leistungskatalog und Vorlagen der Demodaten werden dabei nicht übernommen.
 
 Vor dem ersten echten Versand prüfen: Absender und Signatur (Einstellungen → Stammdaten und
 Dokumente), SPF/DKIM der Absenderdomain beim Mailanbieter, Testmail aus den Integrationen.
