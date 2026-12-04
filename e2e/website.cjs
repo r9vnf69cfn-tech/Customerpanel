@@ -64,7 +64,7 @@ const toastText = (page, text) => page.waitForSelector(`text=${text}`, { timeout
   check(res.status() === 200, "Kundin öffnet „Inhalte“ im Portal");
   await noOverflow(page, "Portal Inhalte 390 px");
   const first = page.locator("details[id^='seite-']").first();
-  if (!(await first.getAttribute("open"))) await first.locator("summary").click();
+  if ((await first.getAttribute("open")) === null) await first.locator("summary").click();
   const input = first.locator("input[type=text]").first();
   const editable = (await input.count()) > 0;
   if (editable) {
@@ -73,7 +73,7 @@ const toastText = (page, text) => page.waitForSelector(`text=${text}`, { timeout
     check(await toastText(page, "Zwischenstand gespeichert"), "Zwischenstand wird gespeichert");
     await go(page, `${portalOrder}/inhalte`);
     const again = page.locator("details[id^='seite-']").first();
-    if (!(await again.getAttribute("open"))) await again.locator("summary").click();
+    if ((await again.getAttribute("open")) === null) await again.locator("summary").click();
     check((await again.locator("input[type=text]").first().inputValue()) === headline, "Zwischenstand steht nach erneutem Öffnen im Feld");
     await snap(page, "inhalte-phone");
     await again.locator("button:has-text('Inhalte dieser Seite senden')").click();

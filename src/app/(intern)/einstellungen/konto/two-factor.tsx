@@ -144,7 +144,7 @@ export function TwoFactorSettings({ enabled, notice }: { enabled: boolean; notic
 
   if (step === "confirm" && setup) {
     return (
-      <div className="border-y border-line-strong py-4">
+      <div className="border-b border-line-strong pb-4">
         <ol className="grid gap-5">
           <li>
             <h3 className="text-md">1. Code in der App hinterlegen</h3>

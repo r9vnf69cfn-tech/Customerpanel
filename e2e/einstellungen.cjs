@@ -7,7 +7,7 @@ const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
 const zlib = require("node:zlib");
-const { BASE, PASSWORD, open, go, shot, overflowX } = require("./lib.cjs");
+const { BASE, open, go, shot, overflowX } = require("./lib.cjs");
 
 const OUT = process.argv[2] || null;
 const OWNER = "inhaberin@shield-digital.example";
