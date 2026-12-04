@@ -641,6 +641,7 @@ model Service {
   optionalByDefault         Boolean       @default(false)
   defaultTermMonths         Int?
   defaultPaymentPlan        Json?
+  contractTerms             Json?
   templateId                String?
   template                  WorkflowTemplate? @relation(fields: [templateId], references: [id], onDelete: SetNull)
   sortOrder                 Int           @default(0)
@@ -821,6 +822,7 @@ model QuoteItem {
   expectedExternalCostCents Int?
   includedRevisions         Int          @default(0)
   deliverables              Json         @default("[]")
+  contractTerms             Json?
 
   questions QuoteQuestion[]
 
@@ -960,6 +962,8 @@ model OrderItem {
   internalCostRateCents     Int?
   expectedExternalCostCents Int?
   includedRevisions         Int             @default(0)
+  deliverableDefs           Json            @default("[]")
+  contractTerms             Json?
   status                    OrderItemStatus @default(AGREED)
   startDate                 DateTime?       @db.Date
   endDate                   DateTime?       @db.Date
@@ -1637,6 +1641,7 @@ model BillableItem {
   unitPriceCents     Int
   taxRateBp          Int            @default(1900)
   netCents           Int
+  costKind           CostKind       @default(FEE)
   percentBp          Int?
   trigger            String         @default("MANUAL")
   milestoneId        String?
@@ -1697,6 +1702,7 @@ model Invoice {
   taxCents           Int           @default(0)
   grossCents         Int           @default(0)
   paidCents          Int           @default(0)
+  creditedCents      Int           @default(0)
   taxBreakdown       Json          @default("[]")
   snapshot           Json?
   pdfFileId          String?
@@ -1741,6 +1747,7 @@ model InvoiceLine {
   netCents           Int           @default(0)
   servicePeriodStart DateTime?     @db.Date
   servicePeriodEnd   DateTime?     @db.Date
+  costKind           CostKind      @default(FEE)
   billableItemId     String?
   billableItem       BillableItem? @relation(fields: [billableItemId], references: [id], onDelete: SetNull)
   orderItemId        String?

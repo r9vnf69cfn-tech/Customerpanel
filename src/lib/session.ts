@@ -1,4 +1,5 @@
 import "server-only";
+import { ActionError } from "@/lib/errors";
 import { cache } from "react";
 import { headers } from "next/headers";
 import { forbidden, redirect } from "next/navigation";
@@ -72,12 +73,7 @@ export function can(user: SessionUser | null, permission: Permission): boolean {
   return hasPermission(user, permission);
 }
 
-export class ActionError extends Error {
-  constructor(message: string, public readonly fieldErrors?: Record<string, string>) {
-    super(message);
-    this.name = "ActionError";
-  }
-}
+export { ActionError };
 
 /** Für Serveraktionen: wirft eine verständliche Meldung statt umzuleiten. */
 export async function actionUser(...permissions: Permission[]): Promise<SessionUser> {

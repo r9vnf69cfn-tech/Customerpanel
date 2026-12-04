@@ -1,20 +1,15 @@
 import "server-only";
+import { ConflictError, assertVersion } from "@/lib/errors";
 import { revalidatePath } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 import type { ActionResult } from "@/lib/action-types";
-import { ActionError } from "@/lib/session";
+import { ActionError } from "@/lib/errors";
 import { UploadError } from "@/lib/storage";
 
 export { ActionError };
 
-/** Der Datensatz wurde zwischenzeitlich von jemand anderem geändert. */
-export class ConflictError extends Error {
-  constructor(message = "Dieser Stand wurde inzwischen von jemand anderem geändert. Bitte laden Sie die Seite neu und prüfen Sie die aktuelle Fassung, bevor Sie erneut speichern.") {
-    super(message);
-    this.name = "ConflictError";
-  }
-}
+export { ConflictError, assertVersion };
 
 export interface HandlerOutcome<T = unknown> {
   message?: string;
@@ -103,9 +98,4 @@ export function dataAction<S extends z.ZodType, R = unknown>(
     if (outcome?.redirectTo) redirect(outcome.redirectTo);
     return { ok: true, message: outcome?.message, data: outcome?.data };
   };
-}
-
-/** Optimistische Sperre: schlägt fehl, wenn die Fassung nicht mehr aktuell ist. */
-export function assertVersion(current: number, submitted: number | undefined | null): void {
-  if (submitted !== undefined && submitted !== null && current !== submitted) throw new ConflictError();
 }

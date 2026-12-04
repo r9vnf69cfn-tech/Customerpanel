@@ -17,9 +17,9 @@
     "db:generate": "prisma generate",
     "db:migrate": "prisma migrate deploy",
     "db:migrate:dev": "prisma migrate dev",
-    "db:seed": "tsx --conditions=react-server prisma/seed.ts",
-    "db:reset": "prisma migrate reset --force && tsx --conditions=react-server prisma/seed.ts",
-    "jobs": "tsx --conditions=react-server scripts/jobs.ts",
+    "db:seed": "tsx --require ./scripts/register-server.cjs prisma/seed.ts",
+    "db:reset": "prisma migrate reset --force && tsx --require ./scripts/register-server.cjs prisma/seed.ts",
+    "jobs": "tsx --require ./scripts/register-server.cjs scripts/jobs.ts",
     "e2e": "node e2e/run.cjs"
   },
   "dependencies": {
