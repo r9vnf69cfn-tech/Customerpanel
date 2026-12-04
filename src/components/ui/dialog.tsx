@@ -14,8 +14,8 @@ export function useDialog(): DialogContextValue | null {
 }
 
 interface DialogProps {
-  /** Text oder Inhalt der auslösenden Schaltfläche. */
-  trigger: ReactNode;
+  /** Text oder Inhalt der auslösenden Schaltfläche. Entfällt, wenn der Dialog von außen geöffnet wird (`open`). */
+  trigger?: ReactNode;
   triggerClassName?: string;
   triggerLabel?: string;
   title: string;
@@ -25,15 +25,26 @@ interface DialogProps {
   /** Wird beim Öffnen fokussiert, falls vorhanden: erstes Feld mit [data-autofocus]. */
   defaultOpen?: boolean;
   disabled?: boolean;
+  /** Von außen gesteuert (z. B. aus einem Menü oder der Befehlssuche): ohne eigene Schaltfläche. */
+  open?: boolean;
+  onOpenChange?: (open: boolean) => void;
 }
 
 /**
  * Modaler Dialog auf Basis des nativen <dialog>-Elements: Fokusfalle, Escape und
  * Rückgabe des Fokus an den Auslöser übernimmt der Browser.
  */
-export function Dialog({ trigger, triggerClassName = "btn btn-secondary", triggerLabel, title, description, wide, children, defaultOpen, disabled }: DialogProps) {
+export function Dialog({ trigger, triggerClassName = "btn btn-secondary", triggerLabel, title, description, wide, children, defaultOpen, disabled, open: controlledOpen, onOpenChange }: DialogProps) {
   const ref = useRef<HTMLDialogElement>(null);
-  const [open, setOpen] = useState(!!defaultOpen);
+  const [innerOpen, setInnerOpen] = useState(!!defaultOpen);
+  const open = controlledOpen ?? innerOpen;
+  const setOpen = useCallback(
+    (value: boolean) => {
+      if (controlledOpen === undefined) setInnerOpen(value);
+      onOpenChange?.(value);
+    },
+    [controlledOpen, onOpenChange],
+  );
   const titleId = useId();
 
   const close = useCallback(() => {
@@ -50,9 +61,11 @@ export function Dialog({ trigger, triggerClassName = "btn btn-secondary", trigge
 
   return (
     <>
-      <button type="button" className={triggerClassName} onClick={() => setOpen(true)} aria-label={triggerLabel} aria-haspopup="dialog" disabled={disabled}>
-        {trigger}
-      </button>
+      {controlledOpen === undefined && (
+        <button type="button" className={triggerClassName} onClick={() => setOpen(true)} aria-label={triggerLabel} aria-haspopup="dialog" disabled={disabled}>
+          {trigger}
+        </button>
+      )}
       {open && (
         <dialog
           ref={ref}

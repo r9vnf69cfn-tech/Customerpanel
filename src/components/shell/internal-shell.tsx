@@ -1,5 +1,9 @@
 import type { ReactNode } from "react";
+import type { CaptureKind } from "@/components/shell/capture-kinds";
+import { CommandPalette, type PaletteLink } from "@/components/shell/command-palette";
+import { QuickCapture } from "@/components/shell/quick-capture";
 import { TopBar, type NavEntry } from "@/components/shell/top-bar";
+import { isoDay, today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { hasPermission, ROLE_LABELS } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
@@ -23,9 +27,26 @@ export function navigationFor(user: SessionUser): { main: NavEntry[]; more: NavE
   return { main, more };
 }
 
-export async function InternalShell({ user, children, tools }: { user: SessionUser; children: ReactNode; tools?: ReactNode }) {
+/** Was eine Rolle über die Schnellerfassung anlegen darf. Die Aktionen prüfen dasselbe noch einmal. */
+export function captureKindsFor(user: SessionUser): CaptureKind[] {
+  const kinds: CaptureKind[] = ["call", "task"];
+  if (hasPermission(user, "time.track")) kinds.push("time");
+  kinds.push("request");
+  if (hasPermission(user, "finance.prepare")) kinds.push("expense");
+  if (hasPermission(user, "finance.finalize")) kinds.push("payment");
+  return kinds;
+}
+
+export async function InternalShell({ user, children }: { user: SessionUser; children: ReactNode }) {
   const [agency, unread] = await Promise.all([getAgency(), db.notification.count({ where: { userId: user.id, readAt: null } })]);
   const { main, more } = navigationFor(user);
+  const captures = captureKindsFor(user);
+  const links: PaletteLink[] = [
+    ...main,
+    ...more,
+    { href: "/eingang", label: "Eingang", icon: "inbox", keywords: "benachrichtigungen postfach" },
+    { href: "/einstellungen/konto", label: "Mein Konto", icon: "user", keywords: "passwort anmeldung profil" },
+  ];
   return (
     <div className="min-h-dvh">
       <TopBar
@@ -35,7 +56,12 @@ export async function InternalShell({ user, children, tools }: { user: SessionUs
         user={{ name: user.name, roleLabel: ROLE_LABELS[user.role], email: user.email }}
         unread={unread}
         testMode={agency.testMode}
-        tools={tools}
+        tools={
+          <>
+            <CommandPalette links={links} captures={captures} />
+            <QuickCapture kinds={captures} today={isoDay(today())} userId={user.id} />
+          </>
+        }
       />
       <main id="inhalt" className="mx-auto max-w-[92rem] px-4 pb-24 pt-6 lg:px-6 lg:pt-8">
         {children}
