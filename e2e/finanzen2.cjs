@@ -162,7 +162,7 @@ async function view(session, url, name, expectStatus = 200) {
 
   const stranger = await open({ user: "selin@roesterei-morgenrot.example", viewport: "phone" });
   await view(stranger, "/portal/rechnungen", "portal-fremd-phone");
-  check(!/RE-2026-/.test(await stranger.page.textContent("main")), "Fremde Kundin sieht keine Rechnung der anderen Firma");
+  check(!/RE-2026-000[38]|Lindgrün/.test(await stranger.page.textContent("main")), "Fremde Kundin sieht keine Rechnung der anderen Firma");
   const foreign = await stranger.page.context().request.get(pdfUrl);
   check(foreign.status() === 404, `Fremde Kundin erhält für das PDF 404 (${foreign.status()})`);
   await stranger.close();

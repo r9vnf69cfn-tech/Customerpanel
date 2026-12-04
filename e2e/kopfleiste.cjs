@@ -32,7 +32,9 @@ async function capture(page, label, fill, button) {
   const owner = await open({ user: "inhaberin@shield-digital.example" });
   const page = owner.page;
   await go(page, "/auftraege");
-  const orderHref = await page.$eval("main a[href^='/auftraege/']", (a) => a.getAttribute("href"));
+  // Ein laufender Auftrag – abgeschlossene Altaufträge nehmen keine Zusagen und Kundenwünsche mehr an.
+  await go(page, "/auftraege?q=AU-2026-0002");
+  const orderHref = await page.locator("main a[href^='/auftraege/c']").first().getAttribute("href");
   await go(page, orderHref);
   const stamp = Date.now().toString(36);
 
