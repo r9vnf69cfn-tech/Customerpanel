@@ -9,7 +9,7 @@ import { formatDayShort, relativeDay, today as todayFn } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { ORDER_KIND, ORDER_STATUS } from "@/lib/labels";
 import { hrefWith, pageParam, param, queryString, type RawParams } from "@/lib/params";
-import { requireStaff } from "@/lib/session";
+import { can, requireStaff } from "@/lib/session";
 import { openBlockers } from "@/server/blockers";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -64,7 +64,17 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
 
   return (
     <div>
-      <PageHeader title="Aufträge" description="Jede Akte zeigt, was vereinbart ist, was als Nächstes ansteht und was fehlt." />
+      <PageHeader
+        title="Aufträge"
+        description="Jede Akte zeigt, was vereinbart ist, was als Nächstes ansteht und was fehlt."
+        actions={
+          can(user, "orders.manage") ? (
+            <Link href="/auftraege/neu" className="btn btn-primary btn-sm">
+              Neuer Auftrag
+            </Link>
+          ) : undefined
+        }
+      />
       <div className="mb-4 space-y-3">
         <SavedViews
           scope="auftraege"

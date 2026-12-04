@@ -4,6 +4,7 @@ import { decryptSecrets } from "@/lib/crypto";
 import { addDays, clock, isWeekend, isoDay, toDay, zonedInstant } from "@/lib/dates";
 import { db, type Db } from "@/lib/db";
 import { loadAgency, type Agency } from "@/lib/settings";
+import { isWorkingDay, weekdayKey, workWeek } from "@/lib/work-week";
 
 // E-Mail-Ausgang.
 //
@@ -41,11 +42,27 @@ export function renderPlaceholders(text: string, vars: Record<string, string | n
 }
 
 /** Liefert den frühesten erlaubten Versandzeitpunkt für automatische Nachrichten. */
-export function nextAllowedSendTime(now: Date, agency: Pick<Agency, "quietHours" | "timezone">, holidays: Set<string>): Date | null {
-  const { quietHours, timezone } = agency;
-  const blockedDay = (d: Date) => (quietHours.weekends && isWeekend(d)) || (quietHours.holidays && holidays.has(isoDay(d)));
+export function nextAllowedSendTime(now: Date, agency: Pick<Agency, "quietHours" | "timezone"> & { workingHours?: Agency["workingHours"] }, holidays: Set<string>): Date | null {
+  const { quietHours, timezone, workingHours } = agency;
+  // Arbeitsfreie Tage folgen den Arbeitszeiten der Agentur; ohne Angabe gelten Samstag und Sonntag.
+  const week = workingHours ? workWeek(workingHours.days) : null;
+  const freeDay = (d: Date) => (week ? !isWorkingDay(week, d) : isWeekend(d));
+  const isHoliday = (d: Date) => quietHours.holidays && holidays.has(isoDay(d));
+  const blockedDay = (d: Date) => (quietHours.weekends && freeDay(d)) || isHoliday(d);
   const day = toDay(now, timezone);
   const time = clock(now, timezone);
+  if (quietHours.mode === "WORKING_HOURS" && week && workingHours) {
+    // Versand nur während der Arbeitszeit des jeweiligen Tages.
+    const windowOf = (d: Date) => (freeDay(d) || isHoliday(d) ? null : workingHours.days[weekdayKey(d)]);
+    const current = windowOf(day);
+    if (current && time >= current.from && time < current.to) return null;
+    if (current && time < current.from) return zonedInstant(day, current.from, timezone);
+    let next = addDays(day, 1);
+    let tries = 0;
+    while (!windowOf(next) && tries++ < 21) next = addDays(next, 1);
+    const opening = windowOf(next);
+    return opening ? zonedInstant(next, opening.from, timezone) : null;
+  }
   const overnight = quietHours.from > quietHours.to;
   const inQuiet = overnight ? time >= quietHours.from || time < quietHours.to : time >= quietHours.from && time < quietHours.to;
   if (!inQuiet && !blockedDay(day)) return null;

@@ -187,7 +187,7 @@ export default async function OrderOverviewPage({ params }: { params: Promise<{ 
       </div>
 
       <aside className="min-w-0 space-y-8 xl:border-l xl:border-line xl:pl-8">
-        <Section title="Agentur">
+        <Section title="Agentur" actions={<Link href={`${base}/team`} className="link text-sm">Team und Befugnisse</Link>}>
           <ul className="space-y-2.5">
             {[...(order.leadUser ? [{ user: { ...order.leadUser, role: null as string | null }, role: "Verantwortlich" }] : []), ...order.members.filter((m) => m.userId !== order.leadUserId).map((m) => ({ user: m.user, role: m.role }))].map(({ user, role }) => (
               <li key={user.id} className="text-base">
@@ -248,6 +248,12 @@ export default async function OrderOverviewPage({ params }: { params: Promise<{ 
             </p>
           )}
         </Section>
+
+        <p className="border-t border-line pt-4">
+          <Link href={`${base}/abschluss`} className="link text-sm">
+            Abschluss und Übergabe
+          </Link>
+        </p>
       </aside>
     </div>
   );

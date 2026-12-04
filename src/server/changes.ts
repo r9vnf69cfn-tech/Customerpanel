@@ -1,6 +1,7 @@
 import "server-only";
+import { portalOrderScope, type PortalViewer } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { addBusinessDays, formatDay, isoDay, today } from "@/lib/dates";
+import { addBusinessDays, formatDay, isoDay, toDay, today } from "@/lib/dates";
 import { db, type Db } from "@/lib/db";
 import { ActionError, ConflictError, assertVersion } from "@/lib/errors";
 import { formatDuration, formatMoney, lineNet } from "@/lib/money";
@@ -492,4 +493,197 @@ export async function changeViews(client: Db, orderId: string): Promise<ChangeVi
       lockVersion: c.lockVersion,
     };
   });
+}
+
+// ── Herkunft und Terminfolge ───────────────────────────────────────────────
+
+export interface ChangePrefill {
+  title: string;
+  customerWish: string;
+  sourceType: string;
+  sourceId: string;
+  sourceLabel: string;
+}
+
+const SOURCE_KIND: Record<string, string> = { CUSTOMER_REQUEST: "Kundenwunsch", CALL: "Telefonat", EMAIL_IN: "E-Mail", MEETING: "Besprechung", NOTE: "Notiz" };
+
+/** Übernimmt Text und Herkunft eines Verlaufseintrags (z. B. eines Kundenwunsches) als Ausgangspunkt eines Nachtrags. */
+export async function changePrefillFromActivity(client: Db, orderId: string, activityId: string): Promise<ChangePrefill | null> {
+  const activity = await client.activity.findFirst({ where: { id: activityId, orderId } });
+  if (!activity) return null;
+  return {
+    title: activity.title.slice(0, 160),
+    customerWish: (activity.body.trim() || activity.title).slice(0, 4000),
+    sourceType: "ACTIVITY",
+    sourceId: activity.id,
+    sourceLabel: `${SOURCE_KIND[activity.type] ?? "Verlaufseintrag"} vom ${formatDay(toDay(activity.occurredAt))}${activity.authorLabel ? ` · ${activity.authorLabel}` : ""}`,
+  };
+}
+
+export interface ChangeSource {
+  label: string;
+  href: string | null;
+}
+
+/** Woher die Nachträge stammen – mit Verweis auf die Stelle, an der der Wunsch geäußert wurde. */
+export async function changeSources(client: Db, changes: { id: string; orderId: string; sourceType: string | null; sourceId: string | null }[]): Promise<Map<string, ChangeSource>> {
+  const out = new Map<string, ChangeSource>();
+  const ids = (type: string) => changes.filter((c) => c.sourceType === type && c.sourceId).map((c) => c.sourceId!);
+  const [activities, comments] = await Promise.all([
+    ids("ACTIVITY").length ? client.activity.findMany({ where: { id: { in: ids("ACTIVITY") } }, select: { id: true, type: true, occurredAt: true, authorLabel: true } }) : [],
+    ids("PROOF_COMMENT").length ? client.proofComment.findMany({ where: { id: { in: ids("PROOF_COMMENT") } }, select: { id: true, authorName: true, createdAt: true } }) : [],
+  ]);
+  for (const c of changes) {
+    if (c.sourceType === "ACTIVITY") {
+      const a = activities.find((x) => x.id === c.sourceId);
+      if (a) out.set(c.id, { label: `${SOURCE_KIND[a.type] ?? "Verlaufseintrag"} vom ${formatDay(toDay(a.occurredAt))}${a.authorLabel ? ` · ${a.authorLabel}` : ""}`, href: `/auftraege/${c.orderId}/verlauf?eintrag=${a.id}#eintrag-${a.id}` });
+    } else if (c.sourceType === "PROOF_COMMENT") {
+      const k = comments.find((x) => x.id === c.sourceId);
+      if (k) out.set(c.id, { label: `Kommentar von ${k.authorName} an einem Entwurf, ${formatDay(toDay(k.createdAt))}`, href: `/auftraege/${c.orderId}/freigaben` });
+    }
+  }
+  return out;
+}
+
+export interface ScheduleShift {
+  title: string;
+  from: Date;
+  to: Date;
+  customerVisible: boolean;
+}
+
+/**
+ * Welche geplanten Meilensteine sich mit der Übernahme verschieben würden. Rechnet wie
+ * `applyChangeRequest`, speichert aber nichts.
+ */
+export async function scheduleImpactPreview(client: Db, change: { orderId: string; domain: ServiceDomain; scheduleImpactDays: number }): Promise<ScheduleShift[]> {
+  if (change.scheduleImpactDays <= 0) return [];
+  const base = await client.orderItem.findFirst({
+    where: { orderId: change.orderId, domain: change.domain, sourceChangeRequestId: null, costKind: "FEE", billing: "ONE_TIME", status: { not: "CANCELLED" } },
+    orderBy: { sortOrder: "asc" },
+    select: { id: true },
+  });
+  const holidays = new Set((await client.holiday.findMany({ select: { date: true } })).map((h) => isoDay(h.date)));
+  const milestones = await client.milestone.findMany({ where: { orderId: change.orderId, status: "PLANNED", plannedDate: { gte: today() }, ...(base ? { orderItemId: base.id } : {}) }, orderBy: { plannedDate: "asc" } });
+  return milestones.filter((m) => m.plannedDate).map((m) => ({ title: m.title, from: m.plannedDate!, to: addBusinessDays(m.plannedDate!, change.scheduleImpactDays, holidays), customerVisible: m.customerVisible }));
+}
+
+// ── Kundenportal ───────────────────────────────────────────────────────────
+
+const PORTAL_MISSING = "Dieser Nachtrag ist nicht vorhanden oder für Sie nicht freigeschaltet.";
+
+export interface PortalChange {
+  id: string;
+  orderId: string;
+  number: string;
+  title: string;
+  status: string;
+  customerWish: string;
+  agreedScope: string;
+  addition: string;
+  quantityMilli: number;
+  unit: string;
+  taxRateBp: number;
+  /** Preise sieht nur, wer in diesem Auftrag über das Budget entscheidet – sonst null. */
+  unitPriceCents: number | null;
+  netCents: number | null;
+  taxCents: number | null;
+  grossCents: number | null;
+  extraMinutes: number | null;
+  scheduleImpactDays: number;
+  /** Für den Kunden sichtbare Termine, die sich mit dem Nachtrag verschieben (nur solange er offen ist). */
+  shifts: ScheduleShift[];
+  deliverableTitles: string[];
+  offeredAt: Date | null;
+  confirmedAt: Date | null;
+  confirmedByName: string | null;
+  confirmationMethod: string | null;
+  declinedAt: Date | null;
+  declineReason: string | null;
+  lockVersion: number;
+  /** Der Nachtrag ist als Leistung im Auftrag angekommen. */
+  applied: boolean;
+  seesPrice: boolean;
+  /** Offen, Budgetfreigabe vorhanden, keine Vorschau. */
+  mayDecide: boolean;
+  /** Wer beim Kunden über Nachträge entscheidet. */
+  deciders: string[];
+}
+
+async function portalBudgetLink(viewer: PortalViewer, orderId: string) {
+  return db.orderContact.findFirst({ where: { contactId: viewer.contactId, portalAccess: true, order: { id: orderId, ...portalOrderScope(viewer) } }, select: { canApproveBudget: true } });
+}
+
+/** Ein Nachtrag aus Sicht des Kundenkontakts – null, wenn er ihn nicht sehen darf. Entwürfe erscheinen nie. */
+export async function portalChange(viewer: PortalViewer, orderId: string, changeId: string): Promise<PortalChange | null> {
+  const link = await portalBudgetLink(viewer, orderId);
+  if (!link) return null;
+  const change = await db.changeRequest.findFirst({ where: { id: changeId, orderId, offeredAt: { not: null }, status: { not: "DRAFT" } } });
+  if (!change) return null;
+  const [holders, item, shifts] = await Promise.all([
+    db.orderContact.findMany({ where: { orderId, portalAccess: true, canApproveBudget: true, contact: { archivedAt: null } }, select: { contact: { select: { firstName: true, lastName: true } } }, orderBy: { contact: { lastName: "asc" } } }),
+    db.orderItem.findUnique({ where: { sourceChangeRequestId: change.id }, select: { id: true } }),
+    change.status === "OFFERED" ? scheduleImpactPreview(db, change) : Promise.resolve([]),
+  ]);
+  const net = changeNet(change);
+  const tax = Math.round((net * change.taxRateBp) / 10000);
+  const seesPrice = link.canApproveBudget;
+  return {
+    id: change.id,
+    orderId,
+    number: change.number,
+    title: change.title,
+    status: change.status,
+    customerWish: change.customerWish,
+    agreedScope: change.agreedScope,
+    addition: change.addition,
+    quantityMilli: change.quantityMilli,
+    unit: change.unit,
+    taxRateBp: change.taxRateBp,
+    unitPriceCents: seesPrice ? change.unitPriceCents : null,
+    netCents: seesPrice ? net : null,
+    taxCents: seesPrice ? tax : null,
+    grossCents: seesPrice ? net + tax : null,
+    extraMinutes: change.extraMinutes,
+    scheduleImpactDays: change.scheduleImpactDays,
+    shifts: shifts.filter((s) => s.customerVisible),
+    deliverableTitles: change.deliverableTitles,
+    offeredAt: change.offeredAt,
+    confirmedAt: change.confirmedAt,
+    confirmedByName: change.confirmedByName,
+    confirmationMethod: change.confirmationMethod,
+    declinedAt: change.declinedAt,
+    declineReason: change.declineReason,
+    lockVersion: change.lockVersion,
+    applied: !!item,
+    seesPrice,
+    mayDecide: change.status === "OFFERED" && link.canApproveBudget && !viewer.preview,
+    deciders: holders.map((h) => `${h.contact.firstName} ${h.contact.lastName}`),
+  };
+}
+
+async function portalDecider(viewer: PortalViewer, orderId: string, changeId: string) {
+  const link = await portalBudgetLink(viewer, orderId);
+  if (!link) throw new ActionError(PORTAL_MISSING);
+  const change = await db.changeRequest.findFirst({ where: { id: changeId, orderId, offeredAt: { not: null }, status: { not: "DRAFT" } }, select: { id: true } });
+  if (!change) throw new ActionError(PORTAL_MISSING);
+  if (!link.canApproveBudget) throw new ActionError("Über Nachträge entscheidet, wer in diesem Auftrag das Budget freigibt.");
+}
+
+/**
+ * Bestätigung im Kundenportal. Bestätigt wird genau der angezeigte Stand (Betrag und Fassung);
+ * eine zweite Bestätigung desselben Nachtrags ändert nichts.
+ */
+export async function portalConfirmChange(viewer: PortalViewer, input: { orderId: string; changeId: string; shownNetCents: number; expectedVersion?: number | null }) {
+  await portalDecider(viewer, input.orderId, input.changeId);
+  return confirmChangeRequest(
+    { changeId: input.changeId, confirmedByName: viewer.name, method: "Kundenportal", shownNetCents: input.shownNetCents, expectedVersion: input.expectedVersion },
+    { userId: null, contactId: viewer.contactId, label: viewer.name },
+  );
+}
+
+export async function portalDeclineChange(viewer: PortalViewer, input: { orderId: string; changeId: string; reason: string }) {
+  await portalDecider(viewer, input.orderId, input.changeId);
+  if (!input.reason.trim()) throw new ActionError("Bitte nennen Sie kurz den Grund.", { reason: "Grund fehlt." });
+  return declineChangeRequest({ changeId: input.changeId, reason: input.reason.trim() }, { userId: null, contactId: viewer.contactId, label: viewer.name });
 }

@@ -1,7 +1,9 @@
 import "server-only";
 import { orderScope } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { addDays, daysBetween, formatDayShort, formatPeriod, isoDay, isoWeek, isWeekend, startOfWeek, today as todayFn } from "@/lib/dates";
+import { addDays, daysBetween, formatDayShort, formatPeriod, isoDay, isoWeek, startOfWeek, today as todayFn } from "@/lib/dates";
+import { loadAgency } from "@/lib/settings";
+import { isWorkingDay, workWeek } from "@/lib/work-week";
 import { db } from "@/lib/db";
 import { ActionError } from "@/lib/errors";
 import { formatDuration } from "@/lib/money";
@@ -126,6 +128,8 @@ export async function loadCapacity(viewer: SessionUser, opts: { from: Date; week
   const orderIds = [...new Set([...tasks.map((t) => t.orderId), ...reservations.map((r) => r.order?.id)].filter((id): id is string => !!id))];
   const visibleOrders = orderIds.length ? await db.order.findMany({ where: { AND: [orderScope(viewer), { id: { in: orderIds } }] }, select: { id: true } }) : [];
   const holidayByDay = new Map(holidays.map((h) => [isoDay(h.date), h.name]));
+  // Arbeitstage laut Einstellungen (Arbeitszeiten und Feiertage); die Wochenstunden verteilen sich gleichmäßig darauf.
+  const week = workWeek((await loadAgency()).workingHours.days);
   const visible = new Set(visibleOrders.map((o) => o.id));
   // Interne Aufgaben ohne Auftrag sieht, wer plant – und jede Person ihre eigenen.
   const seesInternal = hasPermission(viewer, "capacity.view") || hasPermission(viewer, "tasks.manage");
@@ -142,7 +146,7 @@ export async function loadCapacity(viewer: SessionUser, opts: { from: Date; week
       const absentDays = new Map<string, number>();
       for (let d = 0; d < 7; d++) {
         const date = addDays(weekStart, d);
-        if (isWeekend(date)) continue;
+        if (!isWorkingDay(week, date)) continue;
         const holiday = holidayByDay.get(isoDay(date));
         if (holiday) {
           off.push(`${holiday} (${formatDayShort(date)})`);
@@ -156,7 +160,7 @@ export async function loadCapacity(viewer: SessionUser, opts: { from: Date; week
         workDays++;
       }
       for (const [kind, days] of absentDays) off.unshift(`${kind}: ${days} ${days === 1 ? "Tag" : "Tage"}`);
-      const availableMinutes = Math.round((person.weeklyMinutes * workDays) / 5);
+      const availableMinutes = Math.round((person.weeklyMinutes * workDays) / week.days);
 
       const weekTasks = tasks.filter((t) => t.assigneeId === person.id && t.dueDate && ((t.dueDate >= weekStart && t.dueDate <= weekEnd) || (isCurrent && t.dueDate < weekStart)));
       const shown: CapacityTask[] = [];

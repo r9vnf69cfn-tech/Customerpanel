@@ -36,6 +36,8 @@ export interface QuietHours {
   to: string;
   weekends: boolean;
   holidays: boolean;
+  /** WORKING_HOURS: Versand nur während der Arbeitszeit; sonst gilt die Ruhezeit von–bis. */
+  mode?: "CUSTOM" | "WORKING_HOURS";
 }
 
 export interface ReminderRules {

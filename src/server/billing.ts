@@ -1012,7 +1012,7 @@ export interface AllocationSuggestion {
  * im Verwendungszweck, dann exakte Beträge, dann eine Sammelüberweisung für mehrere Rechnungen
  * desselben Kunden.
  */
-export async function suggestAllocations(client: Db, input: { amountCents: number; reference?: string; payerName?: string; companyId?: string | null }): Promise<AllocationSuggestion[]> {
+export async function suggestAllocations(client: Db, input: { amountCents: number; reference?: string; payerName?: string; companyId?: string | null; /** Bereits verplante Beträge je Rechnung (z. B. frühere Zeilen eines Imports). */ reserved?: ReadonlyMap<string, number> }): Promise<AllocationSuggestion[]> {
   const open = (
     await client.invoice.findMany({
       where: { status: { in: ["ISSUED", "PARTIALLY_PAID"] }, type: { not: "CANCELLATION" }, ...(input.companyId ? { companyId: input.companyId } : {}) },
@@ -1021,7 +1021,7 @@ export async function suggestAllocations(client: Db, input: { amountCents: numbe
       take: 500,
     })
   )
-    .map((i) => ({ invoice: i, open: openCents(i) }))
+    .map((i) => ({ invoice: i, open: openCents(i) - (input.reserved?.get(i.id) ?? 0) }))
     .filter((i) => i.open > 0);
   const text = `${input.reference ?? ""}`.toUpperCase().replace(/\s+/g, "");
   const named = open.filter((i) => i.invoice.number && text.includes(i.invoice.number.toUpperCase().replace(/\s+/g, "")));

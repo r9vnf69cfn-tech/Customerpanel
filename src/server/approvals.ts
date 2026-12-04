@@ -1,7 +1,8 @@
 import "server-only";
+import { portalOrderScope, type PortalViewer } from "@/lib/access";
 import { audit } from "@/lib/audit";
-import { formatDay } from "@/lib/dates";
-import { db, type Tx } from "@/lib/db";
+import { formatDay, isSameDay, toDay } from "@/lib/dates";
+import { db, type Db, type Tx } from "@/lib/db";
 import { ActionError, ConflictError } from "@/lib/errors";
 import { logActivity } from "@/server/activity";
 import { reevaluateBlockers } from "@/server/blockers";
@@ -95,6 +96,12 @@ export async function addProofVersion(input: { proofId: string; fileId?: string 
     const proof = await tx.proof.findUnique({ where: { id: input.proofId }, include: { versions: { orderBy: { versionNo: "desc" }, take: 1 } } });
     if (!proof) throw new ActionError("Der Entwurf wurde nicht gefunden.");
     if (!input.fileId && !input.url && input.textContent === undefined) throw new ActionError("Bitte laden Sie eine Datei hoch oder geben Sie eine Adresse an.");
+    // Liegt die bisherige Version gerade beim Kunden, würde eine neue Version die offene Freigabe
+    // unentscheidbar machen. Erst zurückziehen, dann ersetzen – so bleibt klar, worüber entschieden wird.
+    if (proof.versions[0]) {
+      const pending = await tx.approvalItem.findFirst({ where: { proofVersionId: proof.versions[0].id, decision: "PENDING", approvalRequest: { status: "OPEN" } }, include: { approvalRequest: { select: { title: true } } } });
+      if (pending) throw new ActionError(`Version ${proof.versions[0].versionNo} von „${proof.title}“ liegt dem Kunden gerade zur Freigabe vor („${pending.approvalRequest.title}“). Ziehen Sie die Freigabe zuerst zurück, bevor Sie eine neue Version hochladen.`);
+    }
     if (input.fileId) {
       const file = await tx.fileAsset.findFirst({ where: { id: input.fileId, deletedAt: null } });
       if (!file) throw new ActionError("Die hochgeladene Datei wurde nicht gefunden.");
@@ -230,6 +237,7 @@ export async function decideItems(input: { decisions: DecisionInput[]; method?: 
   if (input.decisions.length === 0) throw new ActionError("Bitte treffen Sie mindestens eine Entscheidung.");
   const outcome = await db.$transaction(async (tx) => {
     const ids = input.decisions.map((d) => d.itemId);
+    if (new Set(ids).size !== ids.length) throw new ActionError("Für ein Ergebnis wurden zwei Entscheidungen übermittelt. Bitte laden Sie die Seite neu.");
     await tx.$queryRaw`SELECT id FROM "ApprovalItem" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
     const items = await tx.approvalItem.findMany({
       where: { id: { in: ids } },
@@ -239,9 +247,18 @@ export async function decideItems(input: { decisions: DecisionInput[]; method?: 
     const requestIds = new Set(items.map((i) => i.approvalRequestId));
     if (requestIds.size > 1) throw new ActionError("Die Entscheidungen gehören zu verschiedenen Freigaben.");
     const request = items[0].approvalRequest;
+    // Dieselbe Entscheidung derselben Person noch einmal (Doppelklick, erneutes Absenden nach einem
+    // Verbindungsabbruch): bereits festgehalten, nichts wird doppelt angelegt oder gemeldet.
+    const byActor = (item: (typeof items)[number]) => (actor.contactId ? item.decidedByContactId === actor.contactId : !item.decidedByContactId && !!actor.userId && item.decidedByUserId === actor.userId);
+    const fresh = input.decisions.filter((d) => {
+      const item = items.find((i) => i.id === d.itemId)!;
+      return !(item.decision !== "PENDING" && item.decision === d.decision && byActor(item) && (item.comment ?? "") === (d.comment?.trim() ?? ""));
+    });
+    const repeated = input.decisions.length - fresh.length;
+    if (fresh.length === 0) return { request, decided: [], completed: request.status === "COMPLETED", approvedCount: 0, changeCount: 0, repeated };
     if (request.status !== "OPEN") throw new ConflictError("Diese Freigabe ist bereits abgeschlossen oder wurde zurückgezogen.");
     const decided: { itemId: string; proofTitle: string; versionNo: number; decision: string; orderItemId: string | null }[] = [];
-    for (const d of input.decisions) {
+    for (const d of fresh) {
       const item = items.find((i) => i.id === d.itemId)!;
       const proof = item.proofVersion.proof;
       if (item.decision !== "PENDING") {
@@ -303,8 +320,9 @@ export async function decideItems(input: { decisions: DecisionInput[]; method?: 
       tx,
     );
     await reevaluateBlockers(tx, request.orderId);
-    return { request, decided, completed: rest === 0, approvedCount, changeCount };
+    return { request, decided, completed: rest === 0, approvedCount, changeCount, repeated };
   });
+  if (outcome.decided.length === 0) return outcome;
   if (actor.contactId) {
     await notifyMany(await orderTeamIds(outcome.request.orderId), {
       type: "DECISION",
@@ -407,4 +425,299 @@ export async function revisionStatus(orderItemId: string): Promise<RevisionStatu
     openRound: open ? { id: open.id, number: open.number, comments: open._count.comments } : null,
     exceeded: counted.length > item.includedRevisions,
   };
+}
+
+export interface RevisionOutlook {
+  orderItemId: string;
+  itemTitle: string;
+  included: number;
+  /** Verbrauchte Runden – Kulanzrunden zählen nicht mit. */
+  used: number;
+  /** Laufende Runde: Ein weiterer Änderungswunsch gehört zu ihr und beginnt keine neue. */
+  openNumber: number | null;
+  /** Was ein Änderungswunsch jetzt bedeutet: Er gehört zur laufenden Runde, beginnt eine vereinbarte oder geht über das Vereinbarte hinaus. */
+  next: "running" | "included" | "extra";
+}
+
+/**
+ * Korrekturrunden je Leistung, wie der Kunde sie vor seiner Entscheidung sieht. Nur Leistungen
+ * dieses Auftrags, für die Runden vereinbart sind – ohne Vereinbarung gibt es keine Aussage.
+ */
+export async function revisionOutlook(orderId: string, orderItemIds: (string | null)[], client: Db = db): Promise<Map<string, RevisionOutlook>> {
+  const ids = [...new Set(orderItemIds.filter((id): id is string => !!id))];
+  const out = new Map<string, RevisionOutlook>();
+  if (ids.length === 0) return out;
+  const items = await client.orderItem.findMany({
+    where: { id: { in: ids }, orderId, includedRevisions: { gt: 0 } },
+    select: { id: true, title: true, includedRevisions: true, revisionRounds: { select: { number: true, closedAt: true, countsAgainstIncluded: true } } },
+  });
+  for (const item of items) {
+    const used = item.revisionRounds.filter((r) => r.countsAgainstIncluded).length;
+    const open = item.revisionRounds.filter((r) => !r.closedAt).sort((a, b) => b.number - a.number)[0] ?? null;
+    out.set(item.id, { orderItemId: item.id, itemTitle: item.title, included: item.includedRevisions, used, openNumber: open?.number ?? null, next: open ? "running" : used < item.includedRevisions ? "included" : "extra" });
+  }
+  return out;
+}
+
+// ── Interne Prüfung ─────────────────────────────────────────────────────────
+//
+// „Intern geprüft“ hat im Datenmodell kein eigenes Feld. Die Prüfung wird als Protokolleintrag
+// an der Version festgehalten; der jüngste Eintrag entscheidet, ob die Version als geprüft gilt.
+
+const REVIEW_ACTION = "proof.internal_review";
+
+export interface InternalReview {
+  by: string;
+  at: Date;
+}
+
+/** Interne Prüfung je Version (nur Versionen, die aktuell als geprüft gelten). */
+export async function internalReviews(versionIds: string[], client: Db = db): Promise<Map<string, InternalReview>> {
+  const out = new Map<string, InternalReview>();
+  if (versionIds.length === 0) return out;
+  const rows = await client.auditLog.findMany({
+    where: { entityType: "ProofVersion", entityId: { in: versionIds }, action: REVIEW_ACTION },
+    orderBy: [{ at: "asc" }, { id: "asc" }],
+    select: { entityId: true, at: true, actorLabel: true, after: true },
+  });
+  for (const row of rows) {
+    const reviewed = (row.after as { reviewed?: unknown } | null)?.reviewed === true;
+    if (reviewed) out.set(row.entityId, { by: row.actorLabel ?? "–", at: row.at });
+    else out.delete(row.entityId);
+  }
+  return out;
+}
+
+/** Markiert die aktuelle Version als intern geprüft (oder nimmt die Prüfung zurück). Wiederholung ändert nichts. */
+export async function setInternalReview(input: { proofVersionId: string; reviewed: boolean }, actor: ApprovalActor): Promise<{ changed: boolean }> {
+  return db.$transaction(async (tx) => {
+    const version = await tx.proofVersion.findUnique({
+      where: { id: input.proofVersionId },
+      include: { proof: { include: { versions: { orderBy: { versionNo: "desc" }, take: 1, select: { id: true } } } }, approvalItems: { include: { approvalRequest: { select: { status: true } } } } },
+    });
+    if (!version) throw new ActionError("Die Version wurde nicht gefunden.");
+    await tx.$queryRaw`SELECT id FROM "Proof" WHERE id = ${version.proofId} FOR UPDATE`;
+    if (version.proof.versions[0]?.id !== version.id) throw new ActionError("Geprüft wird immer die aktuelle Version.");
+    if (version.approvalItems.some((i) => i.decision !== "PENDING" || i.approvalRequest.status === "OPEN")) throw new ActionError("Diese Version liegt bereits beim Kunden oder ist entschieden.");
+    const current = (await internalReviews([version.id], tx)).has(version.id);
+    if (current === input.reviewed) return { changed: false };
+    await audit(
+      { actorUserId: actor.userId, actorLabel: actor.label, action: REVIEW_ACTION, entityType: "ProofVersion", entityId: version.id, summary: `„${version.proof.title}“ Version ${version.versionNo}: ${input.reviewed ? "intern geprüft" : "interne Prüfung zurückgenommen"}`, after: { reviewed: input.reviewed }, orderId: version.proof.orderId },
+      tx,
+    );
+    return { changed: true };
+  });
+}
+
+// ── Kommentare: Sichtbarkeit und Korrekturrunden ────────────────────────────
+
+/** Macht einen Kommentar der Agentur für den Kunden sichtbar oder wieder intern. Kundenkommentare bleiben sichtbar. */
+export async function setCommentVisibility(input: { commentId: string; internal: boolean }, actor: ApprovalActor) {
+  const comment = await db.proofComment.findUnique({ where: { id: input.commentId }, include: { proofVersion: { include: { proof: { select: { title: true, orderId: true } } } } } });
+  if (!comment) throw new ActionError("Der Kommentar wurde nicht gefunden.");
+  if (comment.authorContactId) throw new ActionError("Kommentare des Kunden bleiben für den Kunden sichtbar.");
+  if (comment.internal === input.internal) return comment;
+  const updated = await db.proofComment.update({
+    where: { id: comment.id },
+    // Interne Kommentare zählen nicht zu Korrekturrunden.
+    data: { internal: input.internal, ...(input.internal ? { roundId: null } : {}) },
+  });
+  await audit({
+    actorUserId: actor.userId,
+    actorLabel: actor.label,
+    action: input.internal ? "comment.unpublished" : "comment.published",
+    entityType: "ProofComment",
+    entityId: comment.id,
+    summary: `Kommentar zu „${comment.proofVersion.proof.title}“ (Version ${comment.proofVersion.versionNo}) ${input.internal ? "wieder nur intern sichtbar" : "für den Kunden sichtbar gemacht"}`,
+    before: { internal: comment.internal },
+    after: { internal: input.internal },
+    orderId: comment.proofVersion.proof.orderId,
+  });
+  return updated;
+}
+
+/**
+ * Bündelt einzelne Kommentare zu einer Korrekturrunde der Leistung. Läuft bereits eine Runde,
+ * kommen die Kommentare dazu; sonst entsteht die nächste. Erneutes Bündeln derselben Kommentare
+ * ändert nichts.
+ */
+export async function bundleComments(input: { orderId: string; commentIds: string[]; title?: string | null; counts?: boolean }, actor: ApprovalActor) {
+  const ids = [...new Set(input.commentIds)];
+  if (ids.length === 0) throw new ActionError("Bitte wählen Sie mindestens einen Kommentar.");
+  return db.$transaction(async (tx) => {
+    const comments = await tx.proofComment.findMany({ where: { id: { in: ids } }, include: { proofVersion: { include: { proof: { select: { orderId: true, orderItemId: true, title: true } } } }, round: { select: { id: true, number: true } } } });
+    if (comments.length !== ids.length || comments.some((c) => c.proofVersion.proof.orderId !== input.orderId)) throw new ActionError("Mindestens ein Kommentar wurde nicht gefunden.");
+    if (comments.some((c) => c.internal)) throw new ActionError("Interne Kommentare zählen nicht zu Korrekturrunden. Bitte wählen Sie nur Kommentare, die der Kunde sieht.");
+    const itemIds = new Set(comments.map((c) => c.proofVersion.proof.orderItemId));
+    if (itemIds.has(null)) throw new ActionError("Dieser Entwurf gehört zu keiner Leistung. Korrekturrunden werden je Leistung gezählt.");
+    if (itemIds.size > 1) throw new ActionError("Die Kommentare gehören zu verschiedenen Leistungen. Bitte bündeln Sie je Leistung.");
+    const orderItemId = [...itemIds][0]!;
+    await tx.$queryRaw`SELECT id FROM "OrderItem" WHERE id = ${orderItemId} FOR UPDATE`;
+    let round = await tx.revisionRound.findFirst({ where: { orderItemId, closedAt: null }, orderBy: { number: "desc" } });
+    const elsewhere = comments.find((c) => c.round && c.round.id !== round?.id);
+    if (elsewhere) throw new ActionError(`Ein Kommentar zu „${elsewhere.proofVersion.proof.title}“ gehört bereits zu Korrekturrunde ${elsewhere.round!.number}.`);
+    let created = false;
+    if (!round) {
+      const last = await tx.revisionRound.findFirst({ where: { orderItemId }, orderBy: { number: "desc" } });
+      const number = (last?.number ?? 0) + 1;
+      round = await tx.revisionRound.create({ data: { orderItemId, number, title: input.title?.trim() || `Korrekturrunde ${number}`, countsAgainstIncluded: input.counts ?? true, createdById: actor.userId } });
+      created = true;
+    }
+    const fresh = comments.filter((c) => !c.round);
+    if (fresh.length) await tx.proofComment.updateMany({ where: { id: { in: fresh.map((c) => c.id) } }, data: { roundId: round.id } });
+    if (created || fresh.length) {
+      await audit(
+        { actorUserId: actor.userId, actorLabel: actor.label, action: created ? "revision.round_opened" : "revision.round_extended", entityType: "RevisionRound", entityId: round.id, summary: `Korrekturrunde ${round.number}: ${fresh.length === 1 ? "1 Kommentar" : `${fresh.length} Kommentare`} gebündelt`, after: { commentIds: fresh.map((c) => c.id), countsAgainstIncluded: round.countsAgainstIncluded }, orderId: input.orderId },
+        tx,
+      );
+    }
+    return { round, created, added: fresh.length };
+  });
+}
+
+/** Legt fest, ob eine Korrekturrunde gegen die vereinbarten Runden zählt (Kulanz zählt nicht). */
+export async function setRoundCounting(input: { roundId: string; counts: boolean }, actor: ApprovalActor) {
+  const round = await db.revisionRound.findUnique({ where: { id: input.roundId }, include: { orderItem: { select: { orderId: true, title: true } } } });
+  if (!round) throw new ActionError("Die Korrekturrunde wurde nicht gefunden.");
+  if (round.countsAgainstIncluded === input.counts) return round;
+  const updated = await db.revisionRound.update({ where: { id: round.id }, data: { countsAgainstIncluded: input.counts } });
+  await audit({
+    actorUserId: actor.userId,
+    actorLabel: actor.label,
+    action: "revision.counting",
+    entityType: "RevisionRound",
+    entityId: round.id,
+    summary: `Korrekturrunde ${round.number} zu „${round.orderItem.title}“ ${input.counts ? "zählt als vereinbarte Runde" : "zählt nicht als vereinbarte Runde (Kulanz)"}`,
+    before: { countsAgainstIncluded: round.countsAgainstIncluded },
+    after: { countsAgainstIncluded: input.counts },
+    orderId: round.orderItem.orderId,
+  });
+  return updated;
+}
+
+// ── Erinnerung ──────────────────────────────────────────────────────────────
+
+/** Erinnert die freigabeberechtigten Kontakte an eine offene Freigabe – höchstens einmal am Tag. */
+export async function remindApproval(requestId: string, actor: ApprovalActor): Promise<{ sent: number }> {
+  const request = await db.approvalRequest.findUnique({ where: { id: requestId }, include: { order: { select: { title: true, companyId: true } }, items: { select: { decision: true } } } });
+  if (!request) throw new ActionError("Die Freigabe wurde nicht gefunden.");
+  if (request.status !== "OPEN") throw new ActionError("Erinnert wird nur an offene Freigaben.");
+  const now = new Date();
+  if (request.lastRemindedAt && isSameDay(toDay(request.lastRemindedAt), toDay(now))) throw new ActionError("An diese Freigabe wurde heute bereits erinnert.");
+  const contacts = (await approvers(db, request.orderId)).filter((c) => c.email);
+  if (contacts.length === 0) throw new ActionError("Kein freigabeberechtigter Kontakt hat eine E-Mail-Adresse.");
+  const pending = request.items.filter((i) => i.decision === "PENDING").length;
+  const stamp = toDay(now).toISOString().slice(0, 10);
+  for (const contact of contacts) {
+    await queueMail({
+      to: contact.email!,
+      toName: `${contact.firstName} ${contact.lastName}`,
+      templateKey: "approval.reminder",
+      subject: "Erinnerung: Bitte um Freigabe – {titel}",
+      body: "Guten Tag,\n\nfür „{auftrag}“ {anzahl} noch auf Ihre Entscheidung: {titel}.{frist}\n\nAnsehen, kommentieren und entscheiden können Sie hier:\n{link}",
+      vars: {
+        auftrag: request.order.title,
+        titel: request.title,
+        anzahl: pending === 1 ? "wartet ein Entwurf" : `warten ${pending} Entwürfe`,
+        frist: request.dueDate ? ` Wir hatten um Ihre Entscheidung bis ${formatDay(request.dueDate)} gebeten.` : "",
+        link: `${APP_URL()}/portal/freigaben/${request.id}`,
+      },
+      dedupeKey: `approval.reminder:${request.id}:${contact.id}:${stamp}`,
+      relatedType: "ApprovalRequest",
+      relatedId: request.id,
+      companyId: request.order.companyId,
+      orderId: request.orderId,
+      createdById: actor.userId,
+    });
+  }
+  await db.approvalRequest.update({ where: { id: request.id }, data: { lastRemindedAt: now } });
+  await logActivity({ type: "STATUS", title: `An Freigabe erinnert: ${request.title}`, body: contacts.map((c) => `${c.firstName} ${c.lastName}`).join(", "), orderId: request.orderId, authorUserId: actor.userId, authorLabel: actor.label, linkUrl: `/auftraege/${request.orderId}/freigaben/${request.id}`, linkLabel: "Freigabe öffnen" });
+  return { sent: contacts.length };
+}
+
+// ── Kundenportal ────────────────────────────────────────────────────────────
+//
+// Jede Funktion nimmt den Betrachter entgegen und prüft selbst, ob die Freigabe zu einem Auftrag
+// gehört, den dieser Kontakt im Portal sehen darf, und ob er dort freigeben darf. IDs aus dem
+// Browser sind kein Nachweis.
+
+const PORTAL_MISSING = "Diese Freigabe ist nicht vorhanden oder für Sie nicht freigeschaltet.";
+
+function portalApprovalActor(viewer: PortalViewer): ApprovalActor {
+  if (viewer.preview) throw new ActionError("In der Vorschau können keine Änderungen vorgenommen werden.");
+  return { userId: null, contactId: viewer.contactId, label: viewer.name };
+}
+
+export interface PortalApprovalAccess {
+  id: string;
+  orderId: string;
+  status: "OPEN" | "COMPLETED" | "WITHDRAWN";
+  title: string;
+  /** Der Kontakt darf in diesem Auftrag freigeben. */
+  canApprove: boolean;
+}
+
+/** Freigabe aus Sicht eines Kundenkontakts – null, wenn er sie nicht sehen darf. Unveröffentlichte Entwürfe von Freigaben sieht niemand. */
+export async function portalApprovalAccess(viewer: PortalViewer, requestId: string): Promise<PortalApprovalAccess | null> {
+  const request = await db.approvalRequest.findFirst({
+    where: { id: requestId, status: { not: "DRAFT" }, order: portalOrderScope(viewer) },
+    select: { id: true, orderId: true, status: true, title: true },
+  });
+  if (!request || request.status === "DRAFT") return null;
+  const link = await db.orderContact.findFirst({ where: { orderId: request.orderId, contactId: viewer.contactId, portalAccess: true }, select: { canApprove: true } });
+  if (!link) return null;
+  return { id: request.id, orderId: request.orderId, status: request.status, title: request.title, canApprove: link.canApprove };
+}
+
+/**
+ * Darf der Kontakt diese Version sehen? Nur was ihm vorgelegt wurde: Versionen in offenen oder
+ * abgeschlossenen Freigaben, aus zurückgezogenen nur bereits Entschiedenes. Interne
+ * Zwischenstände bleiben intern.
+ */
+export function presentedToClient(item: { decision: string; approvalRequest: { status: string } }): boolean {
+  const status = item.approvalRequest.status;
+  return status === "OPEN" || status === "COMPLETED" || (status === "WITHDRAWN" && item.decision !== "PENDING");
+}
+
+/** Dieselbe Regel als Datenbankfilter für Freigabepositionen (Dateiabruf des Portals). */
+export const PRESENTED_TO_CLIENT: Prisma.ApprovalItemWhereInput = {
+  OR: [{ approvalRequest: { status: { in: ["OPEN", "COMPLETED"] } } }, { approvalRequest: { status: "WITHDRAWN" }, decision: { not: "PENDING" } }],
+};
+
+/** Entscheidung eines Kundenkontakts im Portal – jedes Ergebnis einzeln, alle gemeinsam oder gar nicht. */
+export async function portalDecide(viewer: PortalViewer, input: { requestId: string; decisions: DecisionInput[] }) {
+  const actor = portalApprovalActor(viewer);
+  const access = await portalApprovalAccess(viewer, input.requestId);
+  if (!access) throw new ActionError(PORTAL_MISSING);
+  if (!access.canApprove) throw new ActionError("In diesem Auftrag erteilen Sie keine Freigaben. Die Entscheidung trifft die Person, die bei Ihnen dafür benannt ist.");
+  if (input.decisions.length === 0) throw new ActionError("Bitte treffen Sie mindestens eine Entscheidung.");
+  const ids = [...new Set(input.decisions.map((d) => d.itemId))];
+  const own = await db.approvalItem.count({ where: { approvalRequestId: access.id, id: { in: ids } } });
+  if (own !== ids.length) throw new ActionError(PORTAL_MISSING);
+  return decideItems({ decisions: input.decisions }, actor);
+}
+
+/** Anmerkung eines Kundenkontakts an der vorgelegten Version – nur solange über sie noch nicht entschieden ist. */
+export async function portalComment(viewer: PortalViewer, input: { requestId: string; proofVersionId: string; body: string; anchor?: unknown }) {
+  const actor = portalApprovalActor(viewer);
+  const access = await portalApprovalAccess(viewer, input.requestId);
+  if (!access) throw new ActionError(PORTAL_MISSING);
+  if (!access.canApprove) throw new ActionError("Anmerkungen schreibt die Person, die bei Ihnen freigibt.");
+  const item = await db.approvalItem.findFirst({
+    where: { approvalRequestId: access.id, proofVersionId: input.proofVersionId },
+    include: { proofVersion: { include: { proof: { include: { versions: { orderBy: { versionNo: "desc" }, take: 1, select: { id: true } } } } } } },
+  });
+  if (!item) throw new ActionError(PORTAL_MISSING);
+  if (access.status !== "OPEN" || item.decision !== "PENDING") throw new ActionError("Über dieses Ergebnis ist bereits entschieden. Neue Anmerkungen sind hier nicht mehr möglich.");
+  if (item.proofVersion.proof.versions[0]?.id !== item.proofVersionId) throw new ActionError("Zu diesem Ergebnis gibt es inzwischen eine neuere Version.");
+  const body = input.body.trim();
+  if (!body) throw new ActionError("Bitte schreiben Sie eine Anmerkung.", { body: "Bitte ausfüllen." });
+  const anchor = parseAnchor(input.anchor);
+  // Ein Screenshot zählt nur, wenn der Kontakt ihn selbst hochgeladen hat.
+  if (anchor?.screenshotFileId) {
+    const file = await db.fileAsset.findFirst({ where: { id: anchor.screenshotFileId, uploadedByContactId: viewer.contactId, deletedAt: null }, select: { id: true } });
+    if (!file) delete anchor.screenshotFileId;
+    else await db.fileAsset.update({ where: { id: file.id }, data: { orderId: access.orderId, category: "SCREENSHOT" } });
+  }
+  return addComment({ proofVersionId: item.proofVersionId, body, anchor: anchor ?? undefined }, actor);
 }

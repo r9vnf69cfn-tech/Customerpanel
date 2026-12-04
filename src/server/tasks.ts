@@ -2,6 +2,8 @@ import "server-only";
 import { createHash } from "node:crypto";
 import { audit } from "@/lib/audit";
 import { addBusinessDays, addDays, addMonths, clock, formatDay, isoDay, isoWeek, isWeekend, startOfWeek, toDay, today } from "@/lib/dates";
+import { loadAgency } from "@/lib/settings";
+import { isWorkingDay, workWeek } from "@/lib/work-week";
 import { db, type Db, type Tx } from "@/lib/db";
 import { ActionError, ConflictError } from "@/lib/errors";
 import { hasPermission, type RoleKey } from "@/lib/permissions";
@@ -646,6 +648,7 @@ export async function simulateShift(client: Db, input: ShiftInput): Promise<Shif
       client.capacityReservation.findMany({ where: { userId: { in: assigneeIds }, weekStart: { gte: firstWeek, lte: lastWeekEnd } }, select: { userId: true, weekStart: true, minutes: true } }),
     ]);
     const movedById = new Map(taskRows.map((t) => [t.id, t]));
+    const week = workWeek((await loadAgency(client)).workingHours.days);
     for (const user of users.sort((a, b) => a.name.localeCompare(b.name, "de"))) {
       const weeks: ShiftPersonWeek[] = [];
       for (const iso of weekStarts) {
@@ -655,7 +658,7 @@ export async function simulateShift(client: Db, input: ShiftInput): Promise<Shif
         let workDays = 0;
         for (let d = 0; d < 7; d++) {
           const date = addDays(weekStart, d);
-          if (isWeekend(date) || holidays.has(isoDay(date))) continue;
+          if (!isWorkingDay(week, date) || holidays.has(isoDay(date))) continue;
           if (absences.some((a) => a.userId === user.id && a.fromDate <= date && a.toDate >= date)) continue;
           workDays++;
         }
@@ -669,7 +672,7 @@ export async function simulateShift(client: Db, input: ShiftInput): Promise<Shif
         weeks.push({
           weekStart,
           week: isoWeek(weekStart),
-          availableMinutes: Math.round((user.weeklyMinutes * workDays) / 5),
+          availableMinutes: Math.round((user.weeklyMinutes * workDays) / week.days),
           beforeMinutes: before,
           afterMinutes: before - leaving + arriving,
           absence: absence ? `${absence.kind} ${isoDay(absence.fromDate) === isoDay(absence.toDate) ? formatDay(absence.fromDate) : `${formatDay(absence.fromDate)}–${formatDay(absence.toDate)}`}` : null,

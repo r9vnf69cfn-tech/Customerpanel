@@ -15,11 +15,27 @@ export interface NotifyInput {
   groupTitle?: string;
 }
 
+/** Arten von Einträgen, die jede Person für ihren Eingang abstellen kann. Systemhinweise kommen immer an. */
+export const INBOX_CHOICES = ["ASSIGNMENT", "REPLY", "MENTION", "DECISION"] as const;
+export type InboxChoice = (typeof INBOX_CHOICES)[number];
+export type InboxPrefs = Record<InboxChoice, boolean>;
+
+/** Persönliche Einstellungen für den Eingang; ohne Angabe ist jede Art eingeschaltet. */
+export function parseInboxPrefs(raw: unknown): InboxPrefs {
+  const stored = raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>).inbox : null;
+  const inbox = stored && typeof stored === "object" ? (stored as Record<string, unknown>) : {};
+  return { ASSIGNMENT: inbox.ASSIGNMENT !== false, REPLY: inbox.REPLY !== false, MENTION: inbox.MENTION !== false, DECISION: inbox.DECISION !== false };
+}
+
 /**
  * Legt einen Eintrag im persönlichen Eingang an. Mehrere ungelesene Ereignisse zum selben
  * Vorgang (z. B. vier Kommentare an einem Entwurf) erscheinen als ein Eintrag mit Zähler.
  */
 export async function notify(input: NotifyInput, client: Db = db): Promise<void> {
+  if (input.type !== "SYSTEM") {
+    const recipient = await client.user.findUnique({ where: { id: input.userId }, select: { notificationPrefs: true } });
+    if (!parseInboxPrefs(recipient?.notificationPrefs)[input.type]) return;
+  }
   if (input.groupKey) {
     const existing = await client.notification.findFirst({
       where: { userId: input.userId, groupKey: input.groupKey, readAt: null },
