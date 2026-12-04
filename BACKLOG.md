@@ -50,6 +50,9 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Dateien: Ablagen, Versionen, bewusst veröffentlichen und zurücknehmen, Downloadlinks mit Ablauf, Zählung und Widerruf | ja | `tests/dateien.test.ts`, `e2e/material.cjs` |
 | Verlauf des Auftrags: Einträge, Nachrichten und eingehende E-Mails in einer Zeitleiste, Filter, Zusagen, Sichtbarkeit für den Kunden | ja | `e2e/material.cjs`, Desktop/Smartphone |
 | Beträge in Verlaufstexten, Zusagen, Suchtreffern und Benachrichtigungen nur mit Finanzrecht | ja | `tests/verlaufssicht.test.ts`, Gegenprobe im Browser |
+| Freigabecenter intern und im Portal: Versionen vergleichen, Anmerkungen am Punkt, Einzelentscheidungen, Korrekturrunden | ja | `tests/freigaben.test.ts` (Abnahme 5), `e2e/freigaben.cjs` |
+| Umfang und Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent, Auftrag anlegen | ja | `tests/nachtraege.test.ts`, `tests/auftragsassistent.test.ts`, `e2e/nachtraege.cjs` (Abnahme 6) |
+| Vertrieb: Pipeline, Anfragen, öffentliches Anfrageformular, Gesprächsleitfäden, Auswertung, Angebot im Portal | ja | `tests/vertrieb.test.ts`, `e2e/vertrieb.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -57,17 +60,14 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## In Arbeit
 
-- Etappe 2: Freigabecenter intern und im Portal · Umfang und Nachträge (intern und Portal),
-  Team, Abschluss, Auftragsassistent · Pipeline, Anfragen, Anfrageformular, Gesprächsleitfäden,
-  Vertriebsauswertung, Angebotsportal
-- Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Google Ads und Werbedaten mit CSV-Import
+- Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Google Ads und Werbedaten mit CSV-Import ·
+  Meta Ads · Website, Support, Pflege
 - Etappe 4: Ausgaben, Projektertrag, Liquidität, Buchhaltungsexport, Zahlungsimport, Rechnungen
   im Portal · Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
   Testpostfach, Protokoll)
 
 ## Offen
 
-- Etappe 3: Meta Ads · Website, Support, Pflege
 - Etappe 4: Berichte und Agenturauswertung · Regeln, Integrationen, Zeitgeber, eingehende
   E-Mails · Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
