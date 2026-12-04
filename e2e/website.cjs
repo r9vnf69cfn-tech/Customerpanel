@@ -87,7 +87,7 @@ const toastText = (page, text) => page.waitForSelector(`text=${text}`, { timeout
   check(res.status() === 200, "Kundin öffnet „Anliegen melden“");
   await noOverflow(page, "Portal Anliegen melden 390 px");
   await page.fill("[name=title]", ticketTitle);
-  await page.fill("[name=description]", "Nach dem Absenden erscheint keine Bestätigung, und bei uns kommt nichts an.");
+  await page.fill("textarea[name=description]", "Nach dem Absenden erscheint keine Bestätigung, und bei uns kommt nichts an.");
   await page.fill("[name=url]", "www.lindgruen-gartenbau.example/kontakt");
   await page.setInputFiles("input[type=file]", { name: "formular.png", mimeType: "image/png", buffer: PNG });
   await page.waitForSelector("input[name=screenshotFileId]", { state: "attached", timeout: 20000 });

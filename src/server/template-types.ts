@@ -272,20 +272,6 @@ export const TASK_ROLE_LABELS: Record<TaskDef["role"], string> = {
   UNASSIGNED: "Wird im Auftrag zugewiesen",
 };
 
-/** Zugangsarten, die eine Vorlage anfordern kann (Kennungen wie im Datenmodell). */
-export const ACCESS_KIND_LABELS: Record<string, string> = {
-  GOOGLE_ADS: "Google-Ads-Konto",
-  META_BUSINESS: "Meta Business Manager",
-  META_AD_ACCOUNT: "Meta-Werbekonto",
-  GA4: "Google Analytics",
-  GTM: "Google Tag Manager",
-  SEARCH_CONSOLE: "Google Search Console",
-  DOMAIN: "Domainverwaltung",
-  HOSTING: "Hosting",
-  CMS: "Redaktionssystem",
-  OTHER: "Sonstiger Zugang",
-};
-
 export interface TemplateIssue {
   /** Fundstelle, z. B. "briefing.0.questions.2.key", "tasks.3.dependsOn" oder "approval.reminderDays". */
   path: string;

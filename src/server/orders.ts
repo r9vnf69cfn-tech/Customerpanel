@@ -77,6 +77,11 @@ export interface OrderPlanInput {
   leadUserId: string | null;
   items: PlanItemInput[];
   paymentPlan: PaymentPlanStep[];
+  /**
+   * Nur für die Vorschau im Vorlageneditor: Fassungen (z. B. ein Entwurf), die anstelle der
+   * veröffentlichten Fassung ihrer Vorlage gelten. Ein so berechneter Plan wird nie gespeichert.
+   */
+  previewVersionIds?: string[];
 }
 
 export interface PlannedMilestone {
@@ -207,6 +212,8 @@ export async function buildOrderPlan(client: Db, input: OrderPlanInput): Promise
     include: { template: { include: { versions: { where: { status: "PUBLISHED" }, orderBy: { versionNo: "desc" }, take: 1 } } } },
   });
   const serviceById = new Map(services.map((s) => [s.id, s]));
+  const previewVersions = input.previewVersionIds?.length ? await client.workflowTemplateVersion.findMany({ where: { id: { in: input.previewVersionIds } } }) : [];
+  const previewByTemplate = new Map(previewVersions.map((v) => [v.templateId, v]));
   const facts = await client.companyFact.findMany({ where: { companyId: input.companyId } });
   const factByKey = new Map(facts.map((f) => [f.key, f]));
   const existingAccess = await client.accessGrant.findMany({ where: { companyId: input.companyId } });
@@ -221,7 +228,7 @@ export async function buildOrderPlan(client: Db, input: OrderPlanInput): Promise
 
   for (const item of input.items) {
     const service = item.serviceId ? serviceById.get(item.serviceId) : undefined;
-    const version = service?.template?.versions[0] ?? null;
+    const version = (service?.templateId ? previewByTemplate.get(service.templateId) : undefined) ?? service?.template?.versions[0] ?? null;
     const def = parseTemplate(version?.definition);
     const isMedia = item.costKind === "MEDIA_BUDGET";
     if (!version && !isMedia && item.costKind === "FEE") {
@@ -477,6 +484,8 @@ export async function persistOrderPlan(tx: Tx, input: PersistOrderInput, plan: O
   const contacts = await tx.contact.findMany({ where: { companyId: input.companyId, archivedAt: null } });
   const has = (c: { responsibilities: string[] }, ...needles: string[]) => c.responsibilities.some((r) => needles.some((n) => r.toLowerCase().includes(n)));
   const anyAccounting = contacts.some((c) => has(c, "buchhaltung", "rechnung"));
+  // Freigaberegel der Vorlage: Gibt nur der Hauptansprechpartner frei, erhalten andere Kontakte die Befugnis nicht von selbst.
+  const primaryApprovesOnly = plan.items.some((i) => i.definition.approval.approver === "PRIMARY");
   for (const contact of contacts) {
     const primary = contact.id === input.primaryContactId || (!input.primaryContactId && contact.isPrimary);
     await tx.orderContact.create({
@@ -486,7 +495,7 @@ export async function persistOrderPlan(tx: Tx, input: PersistOrderInput, plan: O
         roleLabel: contact.responsibilities.join(", ") || contact.position || null,
         portalAccess: true,
         canProvideMaterial: true,
-        canApprove: primary || has(contact, "geschäftsführung", "freigabe", "marketing"),
+        canApprove: primary || (!primaryApprovesOnly && has(contact, "geschäftsführung", "freigabe", "marketing")),
         canApproveBudget: primary || has(contact, "geschäftsführung", "budget", "inhaber"),
         receivesInvoices: has(contact, "buchhaltung", "rechnung") || (primary && !anyAccounting),
         seesReports: true,
