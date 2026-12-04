@@ -27,31 +27,30 @@ export function SequenceDialog({ sequence, year }: { sequence: Sequence; year: n
   const [pattern, setPattern] = useState(sequence.pattern);
   const [next, setNext] = useState(String(sequence.nextValue));
   const [yearlyReset, setYearlyReset] = useState(sequence.yearlyReset);
-  const [problems, setProblems] = useState<Problem[]>([]);
-  const [checked, setChecked] = useState(false);
+  // Ergebnis der Serverprüfung, gemerkt zusammen mit der Eingabe, zu der es gehört.
+  const [result, setResult] = useState<{ signature: string; problems: Problem[] } | null>(null);
 
   const value = /^\d{1,7}$/.test(next.trim()) ? Number(next.trim()) : null;
   const localProblem = patternProblem(pattern.trim());
 
+  const signature = `${pattern.trim()}|${value}|${yearlyReset}`;
+  const checked = result?.signature === signature;
+  const problems = checked && result ? result.problems : [];
+
   useEffect(() => {
     if (!open) return;
-    setChecked(false);
-    if (localProblem || value === null || value < 1) {
-      setProblems([]);
-      return;
-    }
+    if (localProblem || value === null || value < 1) return;
     let cancelled = false;
     const timer = window.setTimeout(async () => {
-      const result = await previewSequenceAction({ key: sequence.key, pattern: pattern.trim(), nextValue: value, yearlyReset });
+      const answer = await previewSequenceAction({ key: sequence.key, pattern: pattern.trim(), nextValue: value, yearlyReset });
       if (cancelled) return;
-      setProblems(result.ok ? result.check.problems : [{ field: "pattern", message: result.error }]);
-      setChecked(true);
+      setResult({ signature, problems: answer.ok ? answer.check.problems : [{ field: "pattern", message: answer.error }] });
     }, 300);
     return () => {
       cancelled = true;
       window.clearTimeout(timer);
     };
-  }, [open, pattern, value, yearlyReset, localProblem, sequence.key]);
+  }, [open, pattern, value, yearlyReset, localProblem, sequence.key, signature]);
 
   const reset = (isOpen: boolean) => {
     setOpen(isOpen);
@@ -59,7 +58,7 @@ export function SequenceDialog({ sequence, year }: { sequence: Sequence; year: n
       setPattern(sequence.pattern);
       setNext(String(sequence.nextValue));
       setYearlyReset(sequence.yearlyReset);
-      setProblems([]);
+      setResult(null);
     }
   };
 
