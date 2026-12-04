@@ -172,7 +172,7 @@ export function ActionForm({ action, children, resetOnSuccess, closeOnSuccess = 
 
 function FormAlert({ result }: { result: Extract<ActionResult, { ok: false }> }) {
   return (
-    <div role="alert" className="notice notice-bad mt-3">
+    <div role="alert" className="notice notice-bad col-span-full mt-3">
       <Icon name="alert" className="mt-0.5 flex-none" />
       <div className="min-w-0">
         <p className="font-medium">{result.conflict ? "Gleichzeitige Bearbeitung" : result.error}</p>

@@ -1,10 +1,11 @@
 import "server-only";
 import { audit } from "@/lib/audit";
-import { formatDay } from "@/lib/dates";
+import { formatDay, today, zonedInstant } from "@/lib/dates";
 import { db, type Db } from "@/lib/db";
 import { ActionError } from "@/lib/errors";
 import { logActivity } from "@/server/activity";
 import { reevaluateBlockers } from "@/server/blockers";
+import { contactsWanting } from "@/server/contact-prefs";
 import { emitEvent } from "@/server/events";
 import { queueMail } from "@/server/mail";
 import { notifyMany, orderTeamIds } from "@/server/notify";
@@ -236,6 +237,8 @@ export interface QueryInput {
   questionKey?: string | null;
   materialRequestId?: string | null;
   taskId?: string | null;
+  /** Leistung, auf die sich die Rückfrage bezieht (erscheint als Bezug). */
+  orderItemId?: string | null;
   /** Aufgabe, die bis zur Antwort wartet. */
   blocksTaskId?: string | null;
 }
@@ -244,6 +247,9 @@ export interface QueryInput {
 export async function askQuery(input: QueryInput, actor: OnboardingActor) {
   const order = await db.order.findUnique({ where: { id: input.orderId } });
   if (!order) throw new ActionError("Der Auftrag wurde nicht gefunden.");
+  const fromContact = !!actor.contactId;
+  // Intern gestellte Rückfragen gehen an einen Kontakt des Kunden – oder an eine Kollegin.
+  const toColleague = !fromContact && !input.toContactId && input.toUserId ? input.toUserId : null;
   let contextLabel: string | null = null;
   let contextUrl: string | null = null;
   if (input.briefingId && input.questionKey) {
@@ -257,8 +263,20 @@ export async function askQuery(input: QueryInput, actor: OnboardingActor) {
     if (!material) throw new ActionError("Das Material wurde nicht gefunden.");
     contextLabel = `Material: ${material.title}`;
     contextUrl = `/portal/auftraege/${order.id}/material#material-${material.id}`;
+  } else if (input.taskId) {
+    const task = await db.task.findFirst({ where: { id: input.taskId, orderId: order.id }, select: { title: true } });
+    if (!task) throw new ActionError("Die Aufgabe wurde nicht gefunden.");
+    // Aufgaben sind intern: Dem Kunden wird ihr Titel nicht als Bezug genannt.
+    if (toColleague) contextLabel = `Aufgabe: ${task.title}`;
+  } else if (input.orderItemId) {
+    const item = await db.orderItem.findFirst({ where: { id: input.orderItemId, orderId: order.id }, select: { title: true } });
+    if (!item) throw new ActionError("Die Leistung wurde nicht gefunden.");
+    contextLabel = `Leistung: ${item.title}`;
   }
-  const fromContact = !!actor.contactId;
+  if (toColleague) {
+    const colleague = await db.user.findFirst({ where: { id: toColleague, active: true, role: { not: "CLIENT" } }, select: { id: true } });
+    if (!colleague) throw new ActionError("Diese Person gehört nicht zur Agentur.", { to: "Bitte eine Person aus dem Team wählen." });
+  }
   const query = await db.query.create({
     data: {
       orderId: order.id,
@@ -267,7 +285,7 @@ export async function askQuery(input: QueryInput, actor: OnboardingActor) {
       fromUserId: fromContact ? null : actor.userId,
       fromContactId: actor.contactId ?? null,
       toContactId: fromContact ? null : (input.toContactId ?? null),
-      toUserId: fromContact ? (input.toUserId ?? order.leadUserId) : null,
+      toUserId: fromContact ? (input.toUserId ?? order.leadUserId) : toColleague,
       dueDate: input.dueDate ?? null,
       briefingId: input.briefingId ?? null,
       questionKey: input.questionKey ?? null,
@@ -280,6 +298,9 @@ export async function askQuery(input: QueryInput, actor: OnboardingActor) {
   if (input.blocksTaskId && !fromContact) await db.blocker.create({ data: { orderId: order.id, taskId: input.blocksTaskId, queryId: query.id } });
   if (fromContact) {
     await notifyMany(await orderTeamIds(order.id), { type: "REPLY", title: `Rückfrage von ${actor.label}: ${input.subject}`, body: input.body.slice(0, 200), link: `/auftraege/${order.id}/material#rueckfrage-${query.id}`, groupKey: `query:${order.id}`, groupTitle: `{n} Rückfragen zu ${order.title}` });
+  } else if (toColleague) {
+    // Interne Rückfrage: Sie erscheint im Eingang der Kollegin, der Kunde erfährt davon nichts.
+    if (toColleague !== actor.userId) await notifyMany([toColleague], { type: "ASSIGNMENT", title: `Rückfrage von ${actor.label}: ${input.subject}`, body: input.body.slice(0, 200), link: `/auftraege/${order.id}/material#rueckfrage-${query.id}` });
   } else {
     const contacts = input.toContactId ? await db.contact.findMany({ where: { id: input.toContactId, companyId: order.companyId } }) : await materialContacts(db, order.id);
     for (const contact of contacts) {
@@ -325,7 +346,9 @@ export async function answerQuery(input: { queryId: string; answer: string; newV
       update: { value: json, confirmed: true, updatedBy: actor.label },
     });
   }
-  await logActivity({ type: "NOTE", title: `Rückfrage beantwortet: ${query.subject}`, body: input.answer, orderId: query.orderId, authorUserId: actor.contactId ? null : actor.userId, authorContactId: actor.contactId ?? null, authorLabel: actor.label, clientVisible: true });
+  // Rückfragen unter Kolleginnen bleiben intern; nur was den Kunden einbezieht, erscheint im Portal.
+  const withClient = !!(query.toContactId || query.fromContactId || actor.contactId || !query.toUserId);
+  await logActivity({ type: "NOTE", title: `Rückfrage beantwortet: ${query.subject}`, body: input.answer, orderId: query.orderId, authorUserId: actor.contactId ? null : actor.userId, authorContactId: actor.contactId ?? null, authorLabel: actor.label, clientVisible: withClient, linkUrl: `/auftraege/${query.orderId}/material#rueckfrage-${query.id}`, linkLabel: "Rückfrage ansehen" });
   await emitEvent("query.answered", { entityType: "Query", entityId: query.id, orderId: query.orderId, actorUserId: actor.contactId ? null : actor.userId, actorLabel: actor.label });
   return query;
 }
@@ -348,8 +371,25 @@ export async function addMaterialRequest(
   });
   if (input.required && input.milestoneId) await db.blocker.create({ data: { orderId: input.orderId, milestoneId: input.milestoneId, materialRequestId: material.id } });
   for (const taskId of input.blocksTaskIds ?? []) await db.blocker.create({ data: { orderId: input.orderId, taskId, materialRequestId: material.id } });
-  void actor;
+  await logActivity({ type: "STATUS", title: `Material angefordert: ${material.title}`, body: `${material.description}${material.neededBy ? `${material.description ? " – " : ""}benötigt bis ${formatDay(material.neededBy)}` : ""}`, orderId: input.orderId, authorUserId: actor.userId, authorLabel: actor.label, clientVisible: true, linkUrl: `/auftraege/${input.orderId}/material#material-${material.id}`, linkLabel: "Anforderung ansehen" });
   return material;
+}
+
+/** Ändert Bezeichnung, Hinweis, Frist und zuständigen Kontakt einer Anforderung. Der Zustand bleibt unberührt. */
+export async function updateMaterialRequest(
+  input: { materialRequestId: string; title: string; description?: string; neededBy?: Date | null; responsibleContactId?: string | null },
+  actor: OnboardingActor,
+) {
+  const material = await db.materialRequest.findUnique({ where: { id: input.materialRequestId }, include: { order: { select: { companyId: true } } } });
+  if (!material) throw new ActionError("Die Materialanforderung wurde nicht gefunden.");
+  if (input.responsibleContactId) {
+    const contact = await db.contact.findFirst({ where: { id: input.responsibleContactId, companyId: material.order.companyId }, select: { id: true } });
+    if (!contact) throw new ActionError("Dieser Kontakt gehört nicht zum Kunden.", { responsibleContactId: "Bitte einen Kontakt des Kunden wählen." });
+  }
+  const data = { title: input.title, description: input.description ?? "", neededBy: input.neededBy ?? null, responsibleContactId: input.responsibleContactId ?? null };
+  const updated = await db.materialRequest.update({ where: { id: material.id }, data });
+  await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "material.updated", entityType: "MaterialRequest", entityId: material.id, summary: `Materialanforderung geändert: ${input.title}`, before: { title: material.title, description: material.description, neededBy: material.neededBy, responsibleContactId: material.responsibleContactId }, after: data, companyId: material.order.companyId, orderId: material.orderId });
+  return updated;
 }
 
 /** Kunde oder Team laden Dateien zu einer Materialanforderung hoch. */
@@ -429,15 +469,26 @@ export async function markMaterialUnavailable(input: { materialRequestId: string
 /** Offene Materialpunkte eines Auftrags, je Kontakt gesammelt in einer Nachricht. */
 export async function remindOpenMaterial(orderId: string, actor: OnboardingActor, opts: { dedupe: string; respectQuietHours?: boolean }) {
   const order = await db.order.findUnique({ where: { id: orderId } });
-  if (!order) return { sent: 0, open: 0 };
+  if (!order) return { sent: 0, open: 0, optedOut: 0, already: 0 };
   const open = await db.materialRequest.findMany({ where: { orderId, status: { in: ["REQUESTED", "REPLACEMENT_REQUESTED", "UNSUITABLE"] } }, orderBy: [{ neededBy: "asc" }, { sortOrder: "asc" }] });
-  if (open.length === 0) return { sent: 0, open: 0 };
+  if (open.length === 0) return { sent: 0, open: 0, optedOut: 0, already: 0 };
   const contacts = await materialContacts(db, orderId);
+  // Kontakte, die Erinnerungen in ihrem Portalkonto abbestellt haben, bleiben außen vor.
+  const wanted = await contactsWanting(contacts.map((c) => c.id), "reminders");
   const list = open
     .map((m) => `• ${m.title}${m.neededBy ? ` (benötigt bis ${formatDay(m.neededBy)})` : ""}${m.status !== "REQUESTED" && m.statusNote ? ` – ${m.statusNote}` : ""}`)
     .join("\n");
   let sent = 0;
+  let already = 0;
+  // Höchstens eine Erinnerung je Kontakt und Tag – gleich, ob von Hand oder durch eine Regel ausgelöst.
+  const dayStart = zonedInstant(today(), "00:00");
   for (const contact of contacts) {
+    if (!wanted.has(contact.id)) continue;
+    const earlier = await db.outboxMessage.findFirst({ where: { templateKey: "material.reminder", orderId, toEmail: contact.email!.trim().toLowerCase(), createdAt: { gte: dayStart } }, select: { id: true } });
+    if (earlier) {
+      already++;
+      continue;
+    }
     const message = await queueMail({
       to: contact.email!,
       toName: `${contact.firstName} ${contact.lastName}`,
@@ -456,10 +507,14 @@ export async function remindOpenMaterial(orderId: string, actor: OnboardingActor
     if (message) sent++;
   }
   await db.materialRequest.updateMany({ where: { id: { in: open.map((m) => m.id) } }, data: { lastRemindedAt: new Date() } });
-  return { sent, open: open.length };
+  // `sent` zählt neu angelegte Nachrichten, `already` Kontakte, die heute schon erinnert wurden.
+  return { sent, open: open.length, optedOut: contacts.length - wanted.size, already };
 }
 
 // ── Zugänge ────────────────────────────────────────────────────────────────
+
+/** Sieht nach einem eingetragenen Passwort aus („Passwort: …“, „PW=…“). */
+const SECRET_PATTERN = /(passwor[td]|kennwort|\bpwd\b|\bpw\b)\s*[:=]\s*\S+/i;
 
 /** Aktualisiert den Status eines Zugangs. Passwörter werden nie erfasst – nur Einladungs- und Prüfstand. */
 export async function updateAccess(
@@ -468,6 +523,13 @@ export async function updateAccess(
 ) {
   const grant = await db.accessGrant.findUnique({ where: { id: input.accessGrantId } });
   if (!grant) throw new ActionError("Der Zugang wurde nicht gefunden.");
+  for (const [field, value] of [["notes", input.notes], ["externalId", input.externalId], ["ownerLabel", input.ownerLabel]] as const) {
+    if (value && SECRET_PATTERN.test(value)) throw new ActionError("Passwörter werden hier nicht gespeichert. Der Zugang läuft über eine Einladung an die Agentur – bitte entfernen Sie das Passwort aus dem Text.", { [field]: "Bitte kein Passwort eintragen." });
+  }
+  if (input.responsibleContactId) {
+    const contact = await db.contact.findFirst({ where: { id: input.responsibleContactId, companyId: grant.companyId }, select: { id: true } });
+    if (!contact) throw new ActionError("Dieser Kontakt gehört nicht zum Kunden.", { responsibleContactId: "Bitte einen Kontakt des Kunden wählen." });
+  }
   const updated = await db.accessGrant.update({
     where: { id: grant.id },
     data: {

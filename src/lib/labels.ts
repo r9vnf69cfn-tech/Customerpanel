@@ -38,7 +38,7 @@ export const DOMAIN: Record<string, string> = {
 export const COST_KIND: Record<string, string> = {
   FEE: "Agenturhonorar",
   THIRD_PARTY: "Fremdkosten",
-  MEDIA_BUDGET: "Mediabudget",
+  MEDIA_BUDGET: "Werbebudget",
 };
 
 export const BILLING_MODE: Record<string, string> = {
@@ -100,6 +100,17 @@ export const ACCESS_STATUS: LabelMap = {
   ACTIVE: { label: "Zugriff besteht", tone: "ok" },
   PROBLEM: { label: "Zugriff gestört", tone: "bad" },
   REVOKED: { label: "Entzogen", tone: "neutral" },
+};
+
+export const BRAND_ASSET_KIND: Record<string, string> = {
+  LOGO: "Logo",
+  COLOR: "Farbe",
+  FONT: "Schrift",
+  TONALITY: "Tonalität",
+  CLAIM: "Werbeaussage",
+  PHOTO: "Foto",
+  VIDEO: "Video",
+  REFERENCE: "Referenz",
 };
 
 export const BRIEFING_STATUS: LabelMap = {
@@ -241,6 +252,28 @@ export const TICKET_CLASS: Record<string, string> = {
   BUG_FIX: "Fehlerbehebung",
   INCLUDED_MAINTENANCE: "Enthaltene Wartung",
   PAID_EXTRA: "Kostenpflichtige Zusatzleistung",
+};
+
+export const QUERY_STATUS: LabelMap = {
+  OPEN: { label: "Offen", tone: "warn" },
+  ANSWERED: { label: "Beantwortet", tone: "info" },
+  CLOSED: { label: "Geschlossen", tone: "neutral" },
+};
+
+/** Ablage im Reiter „Dateien“ eines Auftrags. Belege (Rechnung, Angebot, Export) gehören nicht dazu. */
+export const FILE_CATEGORY: Record<string, string> = {
+  MATERIAL: "Material vom Kunden",
+  BRIEFING: "Briefing",
+  DESIGN: "Entwürfe",
+  PROOF: "Zur Freigabe vorgelegt",
+  CONTENT: "Inhalte",
+  DOCUMENT: "Dokumente",
+  BRAND: "Marke",
+  REPORT: "Berichte",
+  HANDOVER: "Übergabe",
+  SCREENSHOT: "Screenshots",
+  ATTACHMENT: "Sonstiges",
+  ORDER_CONFIRMATION: "Auftragsbestätigung",
 };
 
 export function labelOf(map: LabelMap, key: string | null | undefined): string {

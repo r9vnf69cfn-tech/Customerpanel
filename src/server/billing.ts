@@ -1,6 +1,6 @@
 import "server-only";
 import { audit } from "@/lib/audit";
-import { addDays, formatDay, isoDay, today } from "@/lib/dates";
+import { addDays, formatDay, isoDay, toDay, today } from "@/lib/dates";
 import { db, type Db, type Tx } from "@/lib/db";
 import { ActionError, ConflictError } from "@/lib/errors";
 import { formatMoney, lineNet, totals } from "@/lib/money";
@@ -97,6 +97,22 @@ export async function refreshBillables(client: Db, orderId: string, now: Date): 
   return count;
 }
 
+/**
+ * Stellt alle geplanten Positionen bereit, deren Termin oder Leistungszeitraum inzwischen erreicht
+ * ist – für den täglichen Zeitgeber und für die Finanzübersicht. Wiederholbar: bereits bereite
+ * Positionen bleiben unberührt, es entsteht kein Beleg.
+ */
+export async function refreshDueBillables(client: Db, now: Date): Promise<number> {
+  const due = await client.billableItem.findMany({
+    where: { status: "PLANNED", OR: [{ trigger: "DATE", plannedDate: { lte: now } }, { trigger: "PERIOD_END", servicePeriodEnd: { lt: now } }] },
+    select: { orderId: true },
+    distinct: ["orderId"],
+  });
+  let count = 0;
+  for (const { orderId } of due) count += await refreshBillables(client, orderId, now);
+  return count;
+}
+
 /** Stellt eine geplante Position bewusst vorzeitig auf abrechenbar (mit Begründung im Protokoll). */
 export async function markBillableReady(input: { billableId: string; reason: string }, actor: FinanceActor) {
   const billable = await db.billableItem.findUnique({ where: { id: input.billableId } });
@@ -152,9 +168,11 @@ async function finalLines(tx: Tx, billable: { id: string; orderItemId: string | 
           kind: "DEDUCTION",
           title: `${line.invoice.type === "PARTIAL" ? "Teilrechnung" : "Rechnung"} ${line.invoice.number} vom ${formatDay(line.invoice.issueDate)}`,
           description: line.title,
-          quantityMilli: 1000,
+          // Abzug als negative Menge mit positivem Einzelpreis: Die E-Rechnung (EN 16931, BR-27)
+          // lässt keine negativen Einzelpreise zu, negative Mengen dagegen schon.
+          quantityMilli: line.netCents < 0 ? 1000 : -1000,
           unit: "",
-          unitPriceCents: -line.netCents,
+          unitPriceCents: Math.abs(line.netCents),
           taxRateBp: line.taxRateBp,
           netCents: -line.netCents,
           costKind: line.costKind,
@@ -257,6 +275,88 @@ export async function createInvoiceDraft(input: { billableIds: string[] }, actor
     });
     await recalcInvoice(tx, invoice.id);
     return invoice;
+  });
+}
+
+/**
+ * Legt einen leeren Entwurf für einen Kunden an – für Leistungen ohne vereinbarte Position
+ * (freie Rechnung). Positionen kommen als freie Zeilen hinzu und werden protokolliert.
+ */
+export async function createManualInvoiceDraft(input: { companyId: string; orderId?: string | null }, actor: FinanceActor) {
+  return db.$transaction(async (tx) => {
+    const company = await tx.company.findUnique({ where: { id: input.companyId } });
+    if (!company) throw new ActionError("Der Kunde wurde nicht gefunden.", { companyId: "Bitte einen Kunden wählen." });
+    const order = input.orderId ? await tx.order.findFirst({ where: { id: input.orderId, companyId: company.id } }) : null;
+    if (input.orderId && !order) throw new ActionError("Der Auftrag gehört nicht zu diesem Kunden.", { orderId: "Bitte einen Auftrag dieses Kunden wählen." });
+    const agency = await loadAgency(tx);
+    const address = await addressSnapshot(tx, company.id, order?.billingAddressId ?? null);
+    const invoice = await tx.invoice.create({
+      data: {
+        type: "INVOICE",
+        title: DOCUMENT_TITLES.INVOICE,
+        companyId: company.id,
+        orderId: order?.id ?? null,
+        billingAddress: address as unknown as Prisma.InputJsonValue,
+        paymentTermDays: order?.paymentTermDays ?? company.paymentTermDays ?? agency.paymentTermDays,
+        buyerReference: address.leitwegId,
+        createdById: actor.userId,
+      },
+    });
+    await audit(
+      { actorUserId: actor.userId, actorLabel: actor.label, action: "invoice.draft_created", entityType: "Invoice", entityId: invoice.id, summary: `Freie Rechnung für ${company.name} begonnen`, companyId: company.id, orderId: order?.id ?? null },
+      tx,
+    );
+    return invoice;
+  });
+}
+
+/**
+ * Nimmt weitere abrechenbare Positionen desselben Kunden in einen bestehenden Entwurf auf.
+ * Dieselben Prüfungen wie beim Anlegen: nur bereite Positionen, nie auf zwei gültigen Rechnungen.
+ */
+export async function addBillablesToDraft(input: { invoiceId: string; billableIds: string[] }, actor: FinanceActor) {
+  const ids = [...new Set(input.billableIds)];
+  if (ids.length === 0) throw new ActionError("Bitte wählen Sie mindestens eine abrechenbare Position.");
+  return db.$transaction(async (tx) => {
+    const invoice = await lockInvoice(tx, input.invoiceId);
+    if (invoice.status !== "DRAFT") throw new ActionError("Positionen lassen sich nur im Entwurf ergänzen.");
+    if (invoice.type === "CORRECTION") throw new ActionError("Eine Rechnungskorrektur enthält nur Korrekturpositionen.");
+    await tx.$queryRaw`SELECT id FROM "BillableItem" WHERE id IN (${Prisma.join(ids)}) ORDER BY id FOR UPDATE`;
+    const added = await tx.billableItem.findMany({ where: { id: { in: ids } }, include: { order: { select: { companyId: true } } } });
+    if (added.length !== ids.length) throw new ActionError("Mindestens eine Position wurde nicht gefunden.");
+    for (const b of added) {
+      if (b.order.companyId !== invoice.companyId) throw new ActionError("Eine Rechnung kann nur Positionen eines Kunden enthalten.");
+      if (b.status === "INVOICED") throw new ActionError(`„${b.title}“ ist bereits abgerechnet.`);
+      if (b.status !== "READY") throw new ActionError(`„${b.title}“ ist noch nicht abrechenbar: ${b.sourceLabel}.`);
+      const other = await activeInvoiceFor(tx, b.id, invoice.id);
+      if (other) throw new ActionError(`„${b.title}“ steht bereits auf ${other.number ? `Rechnung ${other.number}` : "einem anderen Rechnungsentwurf"}.`);
+    }
+    const existing = invoice.lines.filter((l) => l.billableItemId && l.kind === "ITEM").map((l) => l.billableItemId!);
+    const fresh = ids.filter((id) => !existing.includes(id));
+    if (fresh.length === 0) return invoice;
+    const manual = invoice.lines.filter((l) => !l.billableItemId && l.kind === "ITEM");
+    const union = await linesForBillables(tx, [...existing, ...fresh]);
+    if (union.billables.some((b) => b.kind === "FINAL")) {
+      // Schlussrechnung: Abzüge und aufgehende Zahlungsschritte hängen von allen Positionen ab.
+      await tx.invoiceLine.deleteMany({ where: { invoiceId: invoice.id, id: { notIn: manual.map((m) => m.id) } } });
+      let sort = 0;
+      for (const line of union.lines) await tx.invoiceLine.create({ data: { ...line, invoiceId: invoice.id, sortOrder: sort++ } });
+      for (const m of manual) await tx.invoiceLine.update({ where: { id: m.id }, data: { sortOrder: sort++ } });
+    } else {
+      // Bestehende Zeilen (auch angepasste Texte) bleiben; neue Positionen kommen vor die freien Zeilen.
+      const firstManual = manual.length ? Math.min(...manual.map((m) => m.sortOrder)) : invoice.lines.length;
+      const { lines } = await linesForBillables(tx, fresh);
+      await tx.invoiceLine.updateMany({ where: { invoiceId: invoice.id, sortOrder: { gte: firstManual } }, data: { sortOrder: { increment: lines.length } } });
+      let sort = firstManual;
+      for (const line of lines) await tx.invoiceLine.create({ data: { ...line, invoiceId: invoice.id, sortOrder: sort++ } });
+    }
+    const orderIds = new Set(union.billables.map((b) => b.orderId));
+    await tx.invoice.update({
+      where: { id: invoice.id },
+      data: { type: union.type, ...(union.type !== invoice.type ? { title: DOCUMENT_TITLES[union.type] } : {}), orderId: orderIds.size === 1 ? [...orderIds][0] : null, lockVersion: { increment: 1 } },
+    });
+    void actor;
+    return recalcInvoice(tx, invoice.id);
   });
 }
 
@@ -640,9 +740,10 @@ export async function cancelInvoice(input: { invoiceId: string; reason: string }
                 kind: "ITEM",
                 title: l.title,
                 description: l.description,
-                quantityMilli: l.kind === "DEDUCTION" ? l.quantityMilli : -l.quantityMilli,
+                // Vorzeichen über die Menge umkehren; ältere Abzugszeilen mit negativem Einzelpreis über den Preis.
+                quantityMilli: l.unitPriceCents < 0 ? l.quantityMilli : -l.quantityMilli,
                 unit: l.unit,
-                unitPriceCents: l.kind === "DEDUCTION" ? -l.unitPriceCents : l.unitPriceCents,
+                unitPriceCents: Math.abs(l.unitPriceCents),
                 discountBp: l.discountBp,
                 taxRateBp: l.taxRateBp,
                 netCents: -l.netCents,
@@ -661,7 +762,19 @@ export async function cancelInvoice(input: { invoiceId: string; reason: string }
         { name: documentFileName(snapshot.document), type: "application/pdf", buffer: pdf, category: "INVOICE_PDF", visibility: original.publishedAt ? "CLIENT" : "INTERNAL", companyId: original.companyId, orderId: original.orderId, uploadedByUserId: actor.userId, uploaderLabel: actor.label, trusted: true },
         tx,
       );
-      await tx.invoice.update({ where: { id: storno.id }, data: { snapshot: snapshot as unknown as Prisma.InputJsonValue, pdfFileId: pdfFile.id, publishedAt: original.publishedAt ? new Date() : null } });
+      // E-Rechnung zum Stornobeleg (Typ 384 mit Bezug auf die Ursprungsrechnung) – wie bei der Ausstellung.
+      let xmlFileId: string | null = null;
+      if (agency.einvoice.enabled) {
+        const xml = buildXRechnung(snapshot.figures);
+        if (xml.errors.length === 0) {
+          const xmlFile = await storeFile(
+            { name: documentFileName(snapshot.document, "xml"), type: "application/xml", buffer: Buffer.from(xml.xml, "utf8"), category: "EINVOICE", visibility: original.publishedAt ? "CLIENT" : "INTERNAL", companyId: original.companyId, orderId: original.orderId, uploadedByUserId: actor.userId, uploaderLabel: actor.label, trusted: true },
+            tx,
+          );
+          xmlFileId = xmlFile.id;
+        }
+      }
+      await tx.invoice.update({ where: { id: storno.id }, data: { snapshot: snapshot as unknown as Prisma.InputJsonValue, pdfFileId: pdfFile.id, xmlFileId, publishedAt: original.publishedAt ? new Date() : null } });
 
       // Zahlungen bleiben erhalten, sind aber wieder nicht zugeordnet.
       const freed = await tx.paymentAllocation.aggregate({ where: { invoiceId: original.id }, _sum: { amountCents: true } });
@@ -799,9 +912,62 @@ export async function recordPayment(input: PaymentInput, actor: FinanceActor) {
         createdById: actor.userId,
       },
     });
+    await audit(
+      {
+        actorUserId: actor.userId,
+        actorLabel: actor.label,
+        action: "payment.recorded",
+        entityType: "Payment",
+        entityId: payment.id,
+        summary: `Zahlungseingang über ${formatMoney(payment.amountCents)} vom ${formatDay(payment.receivedOn)} erfasst`,
+        after: { amountCents: payment.amountCents, receivedOn: isoDay(payment.receivedOn), method: payment.method, reference: payment.reference, payerName: payment.payerName },
+        companyId: payment.companyId,
+      },
+      tx,
+    );
     await applyAllocations(tx, payment.id, input.allocations, actor);
     return { payment, duplicate: false, unallocatedCents: input.amountCents - allocated };
   });
+}
+
+/**
+ * Entfernt einen irrtümlich erfassten Zahlungseingang. Nur ohne Zuordnung möglich – sonst
+ * zuerst die Zuordnungen lösen, damit die Rechnungen wieder ihren offenen Betrag zeigen.
+ */
+export async function deletePayment(paymentId: string, actor: FinanceActor) {
+  return db.$transaction(async (tx) => {
+    await tx.$queryRaw`SELECT id FROM "Payment" WHERE id = ${paymentId} FOR UPDATE`;
+    const payment = await tx.payment.findUnique({ where: { id: paymentId }, include: { allocations: true } });
+    if (!payment) return { deleted: false };
+    if (payment.allocations.length) throw new ActionError("Dieser Zahlungseingang ist Rechnungen zugeordnet. Bitte lösen Sie zuerst die Zuordnungen.");
+    await tx.payment.delete({ where: { id: payment.id } });
+    await audit(
+      {
+        actorUserId: actor.userId,
+        actorLabel: actor.label,
+        action: "payment.deleted",
+        entityType: "Payment",
+        entityId: payment.id,
+        summary: `Zahlungseingang über ${formatMoney(payment.amountCents)} vom ${formatDay(payment.receivedOn)} entfernt`,
+        before: { amountCents: payment.amountCents, receivedOn: isoDay(payment.receivedOn), method: payment.method, reference: payment.reference, payerName: payment.payerName },
+        companyId: payment.companyId,
+      },
+      tx,
+    );
+    return { deleted: true };
+  });
+}
+
+/** Zahlungseingänge, deren Betrag nicht vollständig Rechnungen zugeordnet ist – älteste zuerst. */
+export async function unallocatedPayments(client: Db): Promise<{ paymentId: string; freeCents: number }[]> {
+  const rows = await client.$queryRaw<{ id: string; free: bigint | number }[]>`
+    SELECT p.id, p."amountCents" - COALESCE(SUM(a."amountCents"), 0) AS free
+    FROM "Payment" p
+    LEFT JOIN "PaymentAllocation" a ON a."paymentId" = p.id
+    GROUP BY p.id
+    HAVING p."amountCents" - COALESCE(SUM(a."amountCents"), 0) > 0
+    ORDER BY p."receivedOn" ASC, p."createdAt" ASC`;
+  return rows.map((row) => ({ paymentId: row.id, freeCents: Number(row.free) }));
 }
 
 /** Ordnet den noch freien Teil einer Zahlung nachträglich Rechnungen zu. */
@@ -901,6 +1067,19 @@ export interface ReminderDue {
   openCents: number;
 }
 
+/**
+ * Frühester Tag einer Erinnerungsstufe: die Frist ab Fälligkeit laut Einstellungen – aber nie
+ * dichter auf die vorige Erinnerung als der Abstand der beiden Stufen. Wurde die erste
+ * Erinnerung spät versendet, folgt die Mahnung also nicht am selben Tag.
+ */
+function reminderLevelFrom(levels: number[], index: number, dueDate: Date, reminders: { level: number; sentAt: Date | null; createdAt: Date }[], timezone: string): Date {
+  const byRule = addDays(dueDate, levels[index]);
+  const previous = index > 0 ? reminders.find((r) => r.level === index) : undefined;
+  if (!previous) return byRule;
+  const afterPrevious = addDays(toDay(previous.sentAt ?? previous.createdAt, timezone), Math.max(1, levels[index] - levels[index - 1]));
+  return afterPrevious > byRule ? afterPrevious : byRule;
+}
+
 /** Welche Erinnerungen sind fällig? Pausierte Rechnungen (z. B. wegen Zahlungszusage) bleiben außen vor. */
 export async function dueReminders(client: Db, now: Date): Promise<ReminderDue[]> {
   const agency = await loadAgency(client);
@@ -915,10 +1094,98 @@ export async function dueReminders(client: Db, now: Date): Promise<ReminderDue[]
     if (open <= 0 || !invoice.dueDate) continue;
     const daysOverdue = Math.round((now.getTime() - invoice.dueDate.getTime()) / 86400000);
     const sent = new Set(invoice.reminders.map((r) => r.level));
-    const nextLevel = levels.findIndex((days, index) => !sent.has(index + 1) && daysOverdue >= days && levels.slice(0, index).every((_, i) => sent.has(i + 1)));
-    if (nextLevel >= 0) due.push({ invoiceId: invoice.id, number: invoice.number ?? "", company: invoice.company.name, level: nextLevel + 1, daysOverdue, openCents: open });
+    const nextLevel = levels.findIndex((_, index) => !sent.has(index + 1));
+    if (nextLevel < 0 || now.getTime() < reminderLevelFrom(levels, nextLevel, invoice.dueDate, invoice.reminders, agency.timezone).getTime()) continue;
+    due.push({ invoiceId: invoice.id, number: invoice.number ?? "", company: invoice.company.name, level: nextLevel + 1, daysOverdue, openCents: open });
   }
   return due;
+}
+
+/** Empfänger einer Erinnerung: Rechnungskontakt des Auftrags, ersatzweise die E-Mail der Rechnungsanschrift. */
+function reminderEmail(invoice: { billingAddress: unknown; order: { contacts: { contact: { email: string | null } }[] } | null }): string | null {
+  const address = invoice.billingAddress as unknown as AddressSnapshot;
+  return invoice.order?.contacts.find((c) => c.contact.email)?.contact.email ?? address?.email ?? null;
+}
+
+export interface ReminderState {
+  invoiceId: string;
+  number: string;
+  title: string;
+  companyId: string;
+  company: string;
+  orderId: string | null;
+  dueDate: Date;
+  daysOverdue: number;
+  openCents: number;
+  sent: { level: number; sentAt: Date | null; status: string }[];
+  /** Nächste noch nicht versendete Stufe; null, wenn alle Stufen versendet sind. */
+  nextLevel: number | null;
+  /** Tage bis zur Fälligkeit der nächsten Stufe; 0 = jetzt fällig. */
+  nextLevelInDays: number | null;
+  /** Tag, ab dem die nächste Stufe fällig ist (Frist ab Fälligkeit und Abstand zur vorigen Erinnerung). */
+  nextLevelFrom: Date | null;
+  /** true, wenn die nächste Stufe jetzt versendet werden soll (nicht pausiert, Frist erreicht). */
+  due: boolean;
+  paused: boolean;
+  pausedUntil: Date | null;
+  pauseNote: string | null;
+  promise: { promisedDate: Date; amountCents: number | null; note: string } | null;
+  /** Adresse, an die die nächste Erinnerung ginge; null, wenn keine hinterlegt ist. */
+  recipient: string | null;
+}
+
+/**
+ * Stand des Mahnwesens für alle überfälligen offenen Rechnungen: versendete Stufen, nächste
+ * Stufe, Pause und Zahlungszusage. Gleiche Regeln wie `dueReminders`.
+ */
+export async function reminderOverview(client: Db, now: Date, where: Prisma.InvoiceWhereInput = {}): Promise<ReminderState[]> {
+  const agency = await loadAgency(client);
+  const levels = agency.reminderRules.invoiceLevels;
+  const invoices = await client.invoice.findMany({
+    where: { AND: [where, { status: { in: ["ISSUED", "PARTIALLY_PAID"] }, type: { not: "CANCELLATION" }, dueDate: { lt: now } }] },
+    include: {
+      reminders: { orderBy: { level: "asc" } },
+      company: { select: { name: true } },
+      promises: { where: { status: "OPEN" }, orderBy: { createdAt: "desc" }, take: 1 },
+      order: { select: { contacts: { where: { receivesInvoices: true }, select: { contact: { select: { email: true } } } } } },
+    },
+    orderBy: { dueDate: "asc" },
+  });
+  const rows: ReminderState[] = [];
+  for (const invoice of invoices) {
+    const open = openCents(invoice);
+    if (open <= 0 || !invoice.dueDate) continue;
+    const daysOverdue = Math.round((now.getTime() - invoice.dueDate.getTime()) / 86400000);
+    const sentLevels = new Set(invoice.reminders.map((r) => r.level));
+    const nextIndex = levels.findIndex((_, index) => !sentLevels.has(index + 1));
+    const nextLevel = nextIndex >= 0 ? nextIndex + 1 : null;
+    const nextLevelFrom = nextIndex >= 0 ? reminderLevelFrom(levels, nextIndex, invoice.dueDate, invoice.reminders, agency.timezone) : null;
+    const nextLevelInDays = nextLevelFrom ? Math.max(0, Math.ceil((nextLevelFrom.getTime() - now.getTime()) / 86400000)) : null;
+    const paused = invoice.remindersPaused || (!!invoice.remindersPausedUntil && invoice.remindersPausedUntil >= now);
+    const promise = invoice.promises[0] ?? null;
+    rows.push({
+      invoiceId: invoice.id,
+      number: invoice.number ?? "",
+      title: invoice.title,
+      companyId: invoice.companyId,
+      company: invoice.company.name,
+      orderId: invoice.orderId,
+      dueDate: invoice.dueDate,
+      daysOverdue,
+      openCents: open,
+      sent: invoice.reminders.map((r) => ({ level: r.level, sentAt: r.sentAt, status: r.status })),
+      nextLevel,
+      nextLevelInDays,
+      nextLevelFrom,
+      due: !paused && nextLevel !== null && nextLevelInDays === 0,
+      paused,
+      pausedUntil: invoice.remindersPausedUntil,
+      pauseNote: invoice.reminderPauseNote,
+      promise: promise ? { promisedDate: promise.promisedDate, amountCents: promise.amountCents, note: promise.note } : null,
+      recipient: reminderEmail(invoice),
+    });
+  }
+  return rows;
 }
 
 /** Versendet eine Zahlungserinnerung. Je Rechnung und Stufe genau einmal. */
@@ -933,8 +1200,12 @@ export async function sendReminder(input: { invoiceId: string; level: number }, 
     throw new ActionError(`Erinnerungen zu dieser Rechnung sind pausiert${invoice.remindersPausedUntil ? ` bis ${formatDay(invoice.remindersPausedUntil)}` : ""}${invoice.reminderPauseNote ? `: ${invoice.reminderPauseNote}` : ""}.`);
   }
   if (invoice.reminders.some((r) => r.level === input.level)) throw new ActionError(`Die ${input.level}. Erinnerung wurde bereits versendet.`);
-  const address = invoice.billingAddress as unknown as AddressSnapshot;
-  const email = invoice.order?.contacts.find((c) => c.contact.email)?.contact.email ?? address.email;
+  if (!invoice.dueDate || invoice.dueDate >= now) throw new ActionError("Diese Rechnung ist noch nicht überfällig.");
+  if (input.level < 1 || input.level > agency.reminderRules.invoiceLevels.length) throw new ActionError(`Die Stufe ${input.level} ist in den Einstellungen nicht vorgesehen.`);
+  for (let level = 1; level < input.level; level++) {
+    if (!invoice.reminders.some((r) => r.level === level)) throw new ActionError(`Vor der ${input.level}. Stufe steht noch die ${level}. Erinnerung aus.`);
+  }
+  const email = reminderEmail(invoice);
   const text = [agency.documentTexts.reminder1, agency.documentTexts.reminder2, agency.documentTexts.reminder3][Math.min(input.level, 3) - 1];
   const vars = { nummer: invoice.number, betrag: formatMoney(invoice.grossCents), offen: formatMoney(open), faellig: formatDay(invoice.dueDate), frist: formatDay(addDays(now, 7)) };
   let outboxId: string | null = null;
@@ -952,8 +1223,14 @@ export async function sendReminder(input: { invoiceId: string; level: number }, 
     });
     outboxId = message.id;
   }
-  await db.invoiceReminder.create({ data: { invoiceId: invoice.id, level: input.level, status: email ? "SENT" : "NO_ADDRESS", sentAt: new Date(), outboxId, createdById: actor.userId, note: email ? null : "Keine E-Mail-Adresse für Rechnungen hinterlegt" } });
-  await logActivity({ type: "EMAIL_OUT", title: `${input.level === 1 ? "Zahlungserinnerung" : `${input.level}. Mahnung`} zu ${invoice.number}`, body: `Offen: ${formatMoney(open)}.`, companyId: invoice.companyId, orderId: invoice.orderId, authorUserId: actor.userId, authorLabel: actor.label });
+  try {
+    await db.invoiceReminder.create({ data: { invoiceId: invoice.id, level: input.level, status: email ? "SENT" : "NO_ADDRESS", sentAt: new Date(), outboxId, createdById: actor.userId, note: email ? null : "Keine E-Mail-Adresse für Rechnungen hinterlegt" } });
+  } catch (error) {
+    // Zwei gleichzeitige Versuche: Die Stufe ist je Rechnung eindeutig, die E-Mail über ihren Schlüssel ebenfalls.
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") throw new ActionError(`Die ${input.level}. Erinnerung wurde bereits versendet.`);
+    throw error;
+  }
+  await logActivity({ type: "EMAIL_OUT", title: `${input.level === 1 ? "Zahlungserinnerung" : `${input.level}. Mahnung`} zu ${invoice.number}`, body: `Offen: ${formatMoney(open)}.`, companyId: invoice.companyId, orderId: invoice.orderId, authorUserId: actor.userId, authorLabel: actor.label, linkUrl: `/finanzen/rechnungen/${invoice.id}`, linkLabel: "Rechnung öffnen" });
   return { sentTo: email ?? null };
 }
 
@@ -965,13 +1242,16 @@ export async function recordPaymentPromise(input: { invoiceId: string; promisedD
     await tx.paymentPromise.updateMany({ where: { invoiceId: invoice.id, status: "OPEN" }, data: { status: "REPLACED" } });
     const promise = await tx.paymentPromise.create({ data: { invoiceId: invoice.id, promisedDate: input.promisedDate, amountCents: input.amountCents ?? null, note: input.note ?? "", createdById: actor.userId } });
     await tx.invoice.update({ where: { id: invoice.id }, data: { remindersPausedUntil: input.promisedDate, reminderPauseNote: `Zahlung zugesagt bis ${formatDay(input.promisedDate)}${input.note ? ` – ${input.note}` : ""}` } });
-    await logActivity({ type: "COMMITMENT", title: `Zahlungszusage zu ${invoice.number}`, body: `Zugesagt bis ${formatDay(input.promisedDate)}${input.amountCents ? ` über ${formatMoney(input.amountCents)}` : ""}. ${input.note ?? ""}`.trim(), companyId: invoice.companyId, orderId: invoice.orderId, authorUserId: actor.userId, authorLabel: actor.label, dueDate: input.promisedDate }, tx);
+    await logActivity({ type: "COMMITMENT", title: `Zahlungszusage zu ${invoice.number}`, body: `Zugesagt bis ${formatDay(input.promisedDate)}${input.amountCents ? ` über ${formatMoney(input.amountCents)}` : ""}. ${input.note ?? ""}`.trim(), companyId: invoice.companyId, orderId: invoice.orderId, authorUserId: actor.userId, authorLabel: actor.label, dueDate: input.promisedDate, linkUrl: `/finanzen/rechnungen/${invoice.id}`, linkLabel: "Rechnung öffnen" }, tx);
     await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "invoice.payment_promise", entityType: "Invoice", entityId: invoice.id, summary: `Zahlungszusage zu ${invoice.number} bis ${formatDay(input.promisedDate)}`, after: { promisedDate: isoDay(input.promisedDate), amountCents: input.amountCents ?? null }, companyId: invoice.companyId, orderId: invoice.orderId }, tx);
     return promise;
   });
 }
 
 export async function setRemindersPaused(input: { invoiceId: string; paused: boolean; note?: string | null }, actor: FinanceActor) {
+  const current = await db.invoice.findUnique({ where: { id: input.invoiceId } });
+  if (!current) throw new ActionError("Die Rechnung wurde nicht gefunden.");
+  if (input.paused && openCents(current) <= 0) throw new ActionError("Diese Rechnung ist nicht offen.");
   const invoice = await db.invoice.update({ where: { id: input.invoiceId }, data: { remindersPaused: input.paused, remindersPausedUntil: input.paused ? undefined : null, reminderPauseNote: input.paused ? (input.note ?? null) : null } });
   await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: input.paused ? "invoice.reminders_paused" : "invoice.reminders_resumed", entityType: "Invoice", entityId: invoice.id, summary: `Erinnerungen zu ${invoice.number} ${input.paused ? "pausiert" : "fortgesetzt"}`, after: { note: input.note ?? null }, companyId: invoice.companyId, orderId: invoice.orderId });
   return invoice;

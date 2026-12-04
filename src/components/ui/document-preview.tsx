@@ -134,7 +134,7 @@ export function DocumentPreview({ doc, logoUrl, className }: { doc: DocumentData
             {doc.payment.rows.map((row, i) => (
               <div key={i} className="contents">
                 <dt className="text-ink-mute">{row.label}</dt>
-                <dd className="num font-medium [overflow-wrap:anywhere]">{row.value}</dd>
+                <dd className="num whitespace-normal font-medium [overflow-wrap:anywhere]">{row.value}</dd>
               </div>
             ))}
           </dl>
@@ -145,17 +145,35 @@ export function DocumentPreview({ doc, logoUrl, className }: { doc: DocumentData
       {doc.outro && <p className="prose-plain mt-6 max-w-[46rem] leading-relaxed">{doc.outro}</p>}
       {doc.closing && <p className="prose-plain mt-5 leading-relaxed">{doc.closing}</p>}
 
+      {/* Jede Angabe steht in einer eigenen Zeile – so bricht nichts mit einem Trennpunkt am Zeilenanfang um. */}
       <footer className="mt-10 grid gap-x-6 gap-y-2 border-t border-line pt-3 text-[0.6875rem] leading-relaxed text-ink-mute sm:grid-cols-4">
-        <p className="[overflow-wrap:anywhere]">{[a.legalName || a.name, a.street, `${a.zip} ${a.city}`.trim()].filter(Boolean).join(", ")}</p>
-        <p className="[overflow-wrap:anywhere]">{[a.phone, a.email, a.website].filter(Boolean).join(" · ")}</p>
-        <p className="num [overflow-wrap:anywhere]">{[a.bankName, a.iban ? `IBAN ${a.iban}` : "", a.bic ? `BIC ${a.bic}` : ""].filter(Boolean).join(" · ")}</p>
-        <p className="[overflow-wrap:anywhere]">
-          {[a.registerCourt || a.registerNumber ? `${a.registerCourt} ${a.registerNumber}`.trim() : "", a.vatId ? `USt-IdNr. ${a.vatId}` : a.taxNumber ? `Steuernr. ${a.taxNumber}` : "", a.managingDirectors ? `Geschäftsführung: ${a.managingDirectors}` : "", a.footerNote]
-            .filter(Boolean)
-            .join(" · ")}
-        </p>
+        <FooterCell lines={[a.legalName || a.name, a.street, `${a.zip} ${a.city}`.trim()]} />
+        <FooterCell lines={[a.phone, a.email, a.website]} />
+        <FooterCell lines={[a.bankName, a.iban ? `IBAN ${a.iban}` : "", a.bic ? `BIC ${a.bic}` : ""]} numeric />
+        <FooterCell
+          lines={[
+            a.registerCourt || a.registerNumber ? `${a.registerCourt} ${a.registerNumber}`.trim() : "",
+            a.vatId ? `USt-IdNr. ${a.vatId}` : a.taxNumber ? `Steuernr. ${a.taxNumber}` : "",
+            a.managingDirectors ? `Geschäftsführung: ${a.managingDirectors}` : "",
+            a.footerNote,
+          ]}
+        />
       </footer>
     </article>
+  );
+}
+
+function FooterCell({ lines, numeric }: { lines: (string | null | undefined)[]; numeric?: boolean }) {
+  const shown = lines.filter((line): line is string => !!line && !!line.trim());
+  if (!shown.length) return <div />;
+  return (
+    <p className={numeric ? "num whitespace-normal [overflow-wrap:anywhere]" : "[overflow-wrap:anywhere]"}>
+      {shown.map((line) => (
+        <span key={line} className="block">
+          {line}
+        </span>
+      ))}
+    </p>
   );
 }
 

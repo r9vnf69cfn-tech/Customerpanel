@@ -1,7 +1,7 @@
 import { NextResponse } from "next/server";
 import { getPortalViewer, orderScope, companyScope, portalOrderScope } from "@/lib/access";
 import { db } from "@/lib/db";
-import { isInternal } from "@/lib/permissions";
+import { hasPermission, isInternal } from "@/lib/permissions";
 import { getSessionUser } from "@/lib/session";
 import { storeFile, UploadError, MAX_UPLOAD_BYTES } from "@/lib/storage";
 
@@ -45,6 +45,8 @@ export async function POST(request: Request) {
       if (!order) return fail(403, "Für diesen Auftrag fehlt die Berechtigung.");
       companyId = order.companyId;
     } else if (companyId) {
+      // Dateien an der Kundenakte selbst (Markenunterlagen) pflegt nur, wer Kunden bearbeiten darf.
+      if (!hasPermission(user, "customers.manage")) return fail(403, "Für Dateien an der Kundenakte fehlt die Berechtigung.");
       const company = await db.company.findFirst({ where: { id: companyId, ...companyScope(user) }, select: { id: true } });
       if (!company) return fail(403, "Für diesen Kunden fehlt die Berechtigung.");
     }

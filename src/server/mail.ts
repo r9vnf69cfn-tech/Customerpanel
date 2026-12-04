@@ -59,13 +59,12 @@ export function nextAllowedSendTime(now: Date, agency: Pick<Agency, "quietHours"
   return instant.getTime() > now.getTime() ? instant : zonedInstant(addDays(candidate, 1), quietHours.to, timezone);
 }
 
-/** Schreibt eine Nachricht in den Ausgang. Liefert die Nachricht oder die bereits vorhandene mit gleichem Schlüssel. */
-export async function queueMail(input: MailInput, client: Db = db) {
-  if (input.dedupeKey) {
-    const existing = await client.outboxMessage.findUnique({ where: { dedupeKey: input.dedupeKey } });
-    if (existing) return existing;
-  }
-  const agency = await loadAgency(client);
+/**
+ * Betreff und Text einer Nachricht, wie sie in den Ausgang geschrieben würde (Vorlage, Platzhalter,
+ * Signatur). `queueMail` und jede Vorschau vor einem Versand benutzen dieselbe Zusammenstellung.
+ */
+export async function composeMail(input: Pick<MailInput, "templateKey" | "vars" | "subject" | "body">, client: Db = db, agency?: Agency): Promise<{ subject: string; body: string }> {
+  const settings = agency ?? (await loadAgency(client));
   let subject = input.subject ?? "";
   let body = input.body ?? "";
   if (input.templateKey) {
@@ -75,10 +74,21 @@ export async function queueMail(input: MailInput, client: Db = db) {
       body = template.body;
     }
   }
-  const vars = { agentur: agency.name, ...(input.vars ?? {}) };
+  const vars = { agentur: settings.name, ...(input.vars ?? {}) };
   subject = renderPlaceholders(subject, vars);
   body = renderPlaceholders(body, vars);
-  if (agency.emailSignature) body = `${body.trimEnd()}\n\n--\n${agency.emailSignature}`;
+  if (settings.emailSignature) body = `${body.trimEnd()}\n\n--\n${settings.emailSignature}`;
+  return { subject, body };
+}
+
+/** Schreibt eine Nachricht in den Ausgang. Liefert die Nachricht oder die bereits vorhandene mit gleichem Schlüssel. */
+export async function queueMail(input: MailInput, client: Db = db) {
+  if (input.dedupeKey) {
+    const existing = await client.outboxMessage.findUnique({ where: { dedupeKey: input.dedupeKey } });
+    if (existing) return existing;
+  }
+  const agency = await loadAgency(client);
+  const { subject, body } = await composeMail(input, client, agency);
 
   let scheduledFor: Date | null = null;
   if (input.respectQuietHours) {

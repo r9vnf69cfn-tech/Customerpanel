@@ -29,6 +29,8 @@ export async function canUserViewFile(user: SessionUser, file: FileForAccess): P
     if (file.category === "QUOTE_PDF") return hasPermission(user, "sales.view") || hasPermission(user, "finance.view");
     return hasPermission(user, "finance.view");
   }
+  // Die Auftragsbestätigung nennt Preise: intern nur mit Finanz- oder Vertriebsrecht.
+  if (file.category === "ORDER_CONFIRMATION" && !hasPermission(user, "finance.view") && !hasPermission(user, "sales.view")) return false;
   if (file.orderId) {
     const order = await db.order.findFirst({ where: { id: file.orderId, ...orderScope(user) }, select: { id: true } });
     return !!order;
@@ -47,9 +49,22 @@ export async function canViewerViewFile(viewer: PortalViewer, file: FileForAcces
   if (file.uploadedByContactId && file.uploadedByContactId === viewer.contactId) return true;
   if (file.visibility !== "CLIENT" || !file.publishedAt) return false;
   if (file.orderId) {
-    const order = await db.order.findFirst({ where: { id: file.orderId, ...portalOrderScope(viewer) }, select: { id: true } });
+    // Die Auftragsbestätigung nennt Preise: im Portal nur für Kontakte, die über Budget entscheiden
+    // oder Rechnungen erhalten – nicht für jeden, der Material liefert.
+    const priced = file.category === "ORDER_CONFIRMATION";
+    const order = await db.order.findFirst({
+      where: {
+        AND: [
+          { id: file.orderId },
+          portalOrderScope(viewer),
+          priced ? { contacts: { some: { contactId: viewer.contactId, portalAccess: true, OR: [{ canApproveBudget: true }, { receivesInvoices: true }] } } } : {},
+        ],
+      },
+      select: { id: true },
+    });
     return !!order;
   }
+  if (file.category === "ORDER_CONFIRMATION") return false;
   return file.companyId === viewer.companyId;
 }
 

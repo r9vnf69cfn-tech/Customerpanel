@@ -33,6 +33,7 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
   });
   if (!user || !user.active) return null;
   if (user.role === "CLIENT" && (!user.contact || user.contact.archivedAt)) return null;
+  touchLastSeen(user.id, user.lastSeenAt);
   return {
     id: user.id,
     name: user.name,
@@ -47,6 +48,19 @@ export const getSessionUser = cache(async (): Promise<SessionUser | null> => {
     uiPrefs: (user.uiPrefs as Record<string, unknown> | null) ?? {},
   };
 });
+
+const LAST_SEEN_STEP_MS = 10 * 60 * 1000;
+
+/** Merkt sich, wann jemand zuletzt angemeldet gearbeitet hat – höchstens alle zehn Minuten ein Schreibzugriff. */
+function touchLastSeen(userId: string, lastSeenAt: Date | null) {
+  const now = new Date();
+  if (lastSeenAt && now.getTime() - lastSeenAt.getTime() < LAST_SEEN_STEP_MS) return;
+  const before = new Date(now.getTime() - LAST_SEEN_STEP_MS);
+  // Nebenbei und ohne die Anfrage aufzuhalten; ein Fehler hier darf keine Seite verhindern.
+  void db.user
+    .updateMany({ where: { id: userId, OR: [{ lastSeenAt: null }, { lastSeenAt: { lt: before } }] }, data: { lastSeenAt: now } })
+    .catch(() => undefined);
+}
 
 /** Angemeldeter Benutzer; leitet sonst zur Anmeldung um. */
 export async function requireUser(): Promise<SessionUser> {

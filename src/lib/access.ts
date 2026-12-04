@@ -35,6 +35,12 @@ export async function assertOrderAccess(user: SessionUser, orderId: string): Pro
   if (!found) throw new ActionError("Dieser Auftrag ist nicht vorhanden oder für Sie nicht freigeschaltet.");
 }
 
+/** Wie `assertOrderAccess`, für einen Kunden: prüft den Zugriff auf genau diese Firma. */
+export async function assertCompanyAccess(user: SessionUser, companyId: string): Promise<void> {
+  const found = await db.company.findFirst({ where: { id: companyId, ...companyScope(user) }, select: { id: true } });
+  if (!found) throw new ActionError("Dieser Kunde ist nicht vorhanden oder für Sie nicht freigeschaltet.");
+}
+
 // ── Portalsicht ─────────────────────────────────────────────────────────────
 
 export interface PortalViewer {
@@ -124,6 +130,18 @@ export function portalOrderScope(viewer: PortalViewer): Prisma.OrderWhereInput {
     companyId: viewer.companyId,
     status: { not: "CANCELLED" },
     contacts: { some: { contactId: viewer.contactId, portalAccess: true } },
+  };
+}
+
+/**
+ * Filter für Angebote, die ein Kundenkontakt im Portal sehen darf: an ihn gerichtet oder er ist
+ * Hauptkontakt der Firma – und nur, wenn mindestens eine Fassung versandt wurde (nie Entwürfe).
+ */
+export function portalQuoteScope(viewer: PortalViewer): Prisma.QuoteWhereInput {
+  return {
+    companyId: viewer.companyId,
+    OR: [{ contactId: viewer.contactId }, { company: { contacts: { some: { id: viewer.contactId, isPrimary: true, archivedAt: null } } } }],
+    versions: { some: { status: { not: "DRAFT" } } },
   };
 }
 

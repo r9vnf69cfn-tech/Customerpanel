@@ -6,7 +6,7 @@ import { isDirectMedia, quoteTotals, type CalcItem } from "@/lib/quote-calc";
 import { loadAgency, type Agency } from "@/lib/settings";
 import { ActionError } from "@/lib/errors";
 import { renderPlaceholders } from "@/server/mail";
-import { parsePaymentPlan, type PaymentPlanStep } from "@/server/template-types";
+import { parsePaymentPlan, parseTemplate, type PaymentPlanStep } from "@/server/template-types";
 import { DOCUMENT_TITLES, type DocAgency, type DocLine, type DocSection, type DocTable, type DocTotals, type DocumentData, type DocumentKind, type InvoiceSnapshot } from "@/server/documents/types";
 
 // Stellt Belege aus den Geschäftsdaten zusammen. Das Ergebnis wird beim Versand bzw. bei der
@@ -121,10 +121,29 @@ export function paymentPlanRows(steps: PaymentPlanStep[], netCents: number, mile
   const parts = splitByShares(netCents, steps.map((s) => s.percentBp));
   return steps.map((step, i) => {
     let when = TRIGGER_TEXT[step.trigger];
-    if (step.trigger === "MILESTONE" && step.milestoneKey) when = `bei Meilenstein „${milestoneTitle?.(step.milestoneKey) ?? step.milestoneKey}“`;
+    // Der Kunde liest den Namen des Meilensteins, nie den internen Schlüssel.
+    const milestone = step.trigger === "MILESTONE" && step.milestoneKey ? milestoneTitle?.(step.milestoneKey) : undefined;
+    if (milestone) when = `bei Meilenstein „${milestone}“`;
     if (step.trigger === "DATE" && step.offsetDays !== undefined) when = `${step.offsetDays} Tage nach Auftragsstart`;
     return { label: step.label, detail: `${formatPercent(step.percentBp)} · ${when}`, value: `${formatMoney(parts[i])} netto` };
   });
+}
+
+/** Namen der Meilensteine aus den veröffentlichten Arbeitsabläufen der angebotenen Leistungen. */
+async function milestoneTitles(client: Db, serviceIds: (string | null)[]): Promise<Map<string, string>> {
+  const titles = new Map<string, string>();
+  const ids = [...new Set(serviceIds.filter((id): id is string => !!id))];
+  if (ids.length === 0) return titles;
+  const services = await client.service.findMany({
+    where: { id: { in: ids }, templateId: { not: null } },
+    select: { template: { select: { versions: { where: { status: "PUBLISHED" }, orderBy: { versionNo: "desc" }, take: 1, select: { definition: true } } } } },
+  });
+  for (const service of services) {
+    const definition = service.template?.versions[0]?.definition;
+    if (!definition) continue;
+    for (const milestone of parseTemplate(definition).milestones) if (!titles.has(milestone.key)) titles.set(milestone.key, milestone.title);
+  }
+  return titles;
 }
 
 function taxNote(agency: Agency): string {
@@ -241,7 +260,8 @@ export async function buildQuoteDocument(client: Db, versionId: string, options:
 
   const tables: DocTable[] = [];
   const plan = parsePaymentPlan(version.paymentPlan);
-  const planRows = paymentPlanRows(plan, t.oneTime.netCents);
+  const milestones = plan.some((s) => s.trigger === "MILESTONE") ? await milestoneTitles(client, version.items.map((i) => i.serviceId)) : null;
+  const planRows = paymentPlanRows(plan, t.oneTime.netCents, (key) => milestones?.get(key));
   if (planRows.length > 1) {
     tables.push({ heading: "Zahlungsplan der einmaligen Leistungen", hint: oneTime.some((i) => i.isOptional || i.optionGroup) && !confirmation ? "Bezogen auf die aktuelle Auswahl" : undefined, rows: planRows });
   }
@@ -386,7 +406,7 @@ export async function buildInvoiceDocument(client: Db, invoiceId: string, option
   if (invoice.type === "FINAL" && deductions.length) notes.push(agency.documentTexts.finalInvoiceNote);
   if (invoice.type === "CANCELLATION") notes.push(agency.documentTexts.cancellationNote);
 
-  const vars = { nummer: number ?? "", faellig: formatDay(dueDate), betrag: formatMoney(t.grossCents) };
+  const vars = { nummer: number ?? "(wird bei Ausstellung vergeben)", faellig: formatDay(dueDate), betrag: formatMoney(t.grossCents) };
   const payable = !credit && t.grossCents > 0;
   const document: DocumentData = {
     kind,

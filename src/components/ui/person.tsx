@@ -18,7 +18,7 @@ export function Avatar({ name, size = 22, tone = "quiet" }: { name: string; size
 /** Person mit Kürzel und optionaler zweiter Zeile (Rolle, Firma). */
 export function Person({ name, sub, size = 22, tone }: { name: string; sub?: ReactNode; size?: number; tone?: "quiet" | "ink" | "client" }) {
   return (
-    <span className="inline-flex min-w-0 items-center gap-2 align-middle">
+    <span className="inline-flex min-w-0 max-w-full items-center gap-2 align-middle">
       <Avatar name={name} size={size} tone={tone} />
       <span className="min-w-0">
         <span className="block truncate">{name}</span>

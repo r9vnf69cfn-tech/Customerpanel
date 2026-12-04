@@ -12,6 +12,7 @@ import { checkContingent, ensurePeriod, periodUsage } from "@/server/contracts";
 import { EVENT_LABELS, type EventName, type EventPayload } from "@/server/events";
 import { queueMail } from "@/server/mail";
 import { notifyMany, orderTeamIds } from "@/server/notify";
+import { contactsWanting } from "@/server/contact-prefs";
 import { remindOpenMaterial, sendBriefing } from "@/server/onboarding";
 import { ensureOrderConfirmation } from "@/server/order-docs";
 import { createOrderFromQuote } from "@/server/orders";
@@ -433,6 +434,7 @@ const EXECUTORS: Record<string, (ctx: RunContext) => Promise<Outcome>> = {
         () => `Würde ${due.open} offene ${due.open === 1 ? "Materialanfrage" : "Materialanfragen"} in einer Nachricht je Kontakt erinnern (${due.titles.slice(0, 4).join(", ")}${due.titles.length > 4 ? " …" : ""}).`,
         async () => {
           const result = await remindOpenMaterial(orderId, ctx.actor, { dedupe: isoDay(today()), respectQuietHours: ctx.rule.respectQuietHours });
+          if (result.sent === 0 && result.optedOut > 0) throw new StepWarning("Alle Kontakte, die Material liefern dürfen, haben Erinnerungen in ihrem Portalkonto abbestellt – es ging keine Erinnerung hinaus. Bitte persönlich nachfassen.");
           if (result.sent === 0) throw new StepWarning("Kein Kontakt mit E-Mail-Adresse darf Material liefern – es ging keine Erinnerung hinaus.");
           return `${result.open} offene Punkte in ${result.sent} ${result.sent === 1 ? "Nachricht" : "Nachrichten"} erinnert.`;
         },
@@ -778,7 +780,10 @@ const EXECUTORS: Record<string, (ctx: RunContext) => Promise<Outcome>> = {
       async () => {
         const contacts = await db.orderContact.findMany({ where: { orderId, portalAccess: true, contact: { archivedAt: null, email: { not: null } } }, include: { contact: true }, orderBy: { canApprove: "desc" }, take: 2 });
         if (contacts.length === 0) throw new StepWarning("Kein Kontakt mit E-Mail-Adresse – es ging keine Bitte um Rückmeldung hinaus.");
+        // Wer die Bitte um Rückmeldung im Portalkonto abbestellt hat, erhält sie nicht.
+        const wanted = await contactsWanting(contacts.map((c) => c.contactId), "feedback");
         for (const { contact } of contacts) {
+          if (!wanted.has(contact.id)) continue;
           await queueMail({
             to: contact.email!,
             toName: `${contact.firstName} ${contact.lastName}`,
@@ -794,7 +799,7 @@ const EXECUTORS: Record<string, (ctx: RunContext) => Promise<Outcome>> = {
             respectQuietHours: ctx.rule.respectQuietHours,
           });
         }
-        return `${contacts.length} Kontakt(e) um Rückmeldung gebeten.`;
+        return `${wanted.size} Kontakt(e) um Rückmeldung gebeten.`;
       },
     );
     await step(

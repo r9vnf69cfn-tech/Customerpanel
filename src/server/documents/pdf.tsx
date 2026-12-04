@@ -83,8 +83,12 @@ const s = StyleSheet.create({
   payBox: { marginTop: 18, borderTopWidth: 0.9, borderTopColor: INK, paddingTop: 9, flexDirection: "row", justifyContent: "space-between" },
   footer: { position: "absolute", left: 62, right: 50, bottom: 30, borderTopWidth: 0.5, borderTopColor: LINE, paddingTop: 7, flexDirection: "row", justifyContent: "space-between" },
   footCol: { fontSize: 6.8, color: MUTE, lineHeight: 1.5, maxWidth: 132 },
-  pageNo: { position: "absolute", left: 62, right: 50, bottom: 15, fontSize: 6.8, color: MUTE, textAlign: "right" },
-  runningHead: { position: "absolute", left: 62, right: 50, top: 22, fontSize: 7, color: MUTE },
+  // Seitenzahl und Kolumnentitel entstehen je Seite neu (render). Ihre Zeilenhöhe darf nicht von der
+  // Seite geerbt werden: Die Bibliothek rechnet einen geerbten Wert bei jeder weiteren Seite erneut
+  // mit der Schriftgröße hoch – die Seitenzahl wandert dann aus dem Blatt, ab zwölf Seiten bricht
+  // die Erzeugung ab. 0 heißt: natürliche Zeilenhöhe der Schrift.
+  pageNo: { position: "absolute", left: 62, right: 50, bottom: 15, fontSize: 6.8, color: MUTE, textAlign: "right", lineHeight: 0 },
+  runningHead: { position: "absolute", left: 62, right: 50, top: 22, fontSize: 7, color: MUTE, lineHeight: 0 },
   watermark: { position: "absolute", top: 330, left: 0, right: 0, textAlign: "center", fontSize: 84, fontWeight: 700, opacity: 0.06, transform: "rotate(-28deg)", letterSpacing: 3 },
 });
 

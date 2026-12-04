@@ -4,7 +4,7 @@ import { addDays, formatDay, today } from "@/lib/dates";
 import { db, type Db, type Tx } from "@/lib/db";
 import { formatMoney, lineNet } from "@/lib/money";
 import { nextNumber } from "@/lib/numbering";
-import { normalizeSelection, quoteTotals } from "@/lib/quote-calc";
+import { isDirectMedia, normalizeSelection, quoteTotals } from "@/lib/quote-calc";
 import { loadAgency } from "@/lib/settings";
 import { ActionError, ConflictError } from "@/lib/errors";
 import { storeFile } from "@/lib/storage";
@@ -13,9 +13,9 @@ import { logActivity } from "@/server/activity";
 import { buildQuoteDocument } from "@/server/documents/build";
 import { documentFileName, renderDocumentPdf } from "@/server/documents/pdf";
 import { emitEvent } from "@/server/events";
-import { queueMail } from "@/server/mail";
+import { composeMail, queueMail, type MailInput } from "@/server/mail";
 import { notify } from "@/server/notify";
-import { resolvePrice } from "@/server/pricing";
+import { applyPriceListUpdate, resolvePrice } from "@/server/pricing";
 import { parsePaymentPlan, validatePaymentPlan, type PaymentPlanStep } from "@/server/template-types";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -54,6 +54,11 @@ export async function createQuote(
   return db.$transaction(async (tx) => {
     const company = await tx.company.findUnique({ where: { id: input.companyId }, include: { contacts: { where: { archivedAt: null }, orderBy: [{ isPrimary: "desc" }, { createdAt: "asc" }] } } });
     if (!company) throw new ActionError("Der Kunde wurde nicht gefunden.");
+    if (input.contactId && !company.contacts.some((c) => c.id === input.contactId)) throw new ActionError("Der Kontakt gehört nicht zu diesem Kunden.", { contactId: "Bitte einen Kontakt dieses Kunden wählen." });
+    if (input.brandId && !(await tx.brand.findFirst({ where: { id: input.brandId, companyId: company.id }, select: { id: true } }))) {
+      throw new ActionError("Die Marke gehört nicht zu diesem Kunden.", { brandId: "Bitte eine Marke dieses Kunden wählen." });
+    }
+    if (input.leadId && !(await tx.lead.findUnique({ where: { id: input.leadId }, select: { id: true } }))) throw new ActionError("Die Anfrage wurde nicht gefunden.");
     const agency = await loadAgency(tx);
     const number = await nextNumber(tx, "QUOTE");
     const now = today(agency.timezone);
@@ -222,13 +227,26 @@ export interface ItemPatch {
   mediaPayer?: "CLIENT_DIRECT" | "VIA_AGENCY" | null;
 }
 
-export async function updateItem(input: { itemId: string; patch: ItemPatch; expectedVersion?: number | null }, actor: Actor) {
+/**
+ * Ändert eine Position. `expectedVersion` ist die Fassung, die der Bearbeiter gesehen hat.
+ * Für das Speichern einzelner Zellen kann zusätzlich `before` mitgegeben werden – der Stand der
+ * geänderten Angaben, wie er dem Bearbeiter vorlag: Hat sich inzwischen nur etwas anderes am
+ * Angebot geändert, gilt die Änderung; wurde genau diese Angabe geändert, entsteht ein Konflikt.
+ */
+export async function updateItem(input: { itemId: string; patch: ItemPatch; expectedVersion?: number | null; before?: ItemPatch | null }, actor: Actor) {
   return db.$transaction(async (tx) => {
-    const item = await tx.quoteItem.findUnique({ where: { id: input.itemId } });
-    if (!item) throw new ActionError("Die Position wurde nicht gefunden.");
-    const version = await lockVersion(tx, item.quoteVersionId);
+    const found = await tx.quoteItem.findUnique({ where: { id: input.itemId } });
+    if (!found) throw new ActionError("Die Position wurde nicht gefunden.");
+    const version = await lockVersion(tx, found.quoteVersionId);
     assertDraft(version);
-    if (input.expectedVersion !== undefined && input.expectedVersion !== null && input.expectedVersion !== version.lockVersion) throw new ConflictError();
+    // Stand nach der Sperre – der Stand von davor kann schon überholt sein.
+    const item = version.items.find((i) => i.id === found.id);
+    if (!item) throw new ActionError("Die Position wurde inzwischen entfernt.");
+    if (input.expectedVersion !== undefined && input.expectedVersion !== null && input.expectedVersion !== version.lockVersion) {
+      const before = input.before;
+      const untouched = !!before && (Object.keys(input.patch) as (keyof ItemPatch)[]).every((key) => key in before && (item[key] ?? null) === (before[key] ?? null));
+      if (!untouched) throw new ConflictError("Diese Angabe wurde inzwischen an anderer Stelle geändert. Bitte laden Sie den aktuellen Stand, bevor Sie sie erneut ändern.");
+    }
     const patch = { ...input.patch };
     const data: Prisma.QuoteItemUncheckedUpdateInput = { ...patch };
     const service = item.serviceId ? await tx.service.findUnique({ where: { id: item.serviceId } }) : null;
@@ -239,9 +257,21 @@ export async function updateItem(input: { itemId: string; patch: ItemPatch; expe
       }
     }
     const priceTouched = patch.unitPriceCents !== undefined && patch.unitPriceCents !== item.unitPriceCents;
+    let manualPrice = false;
     if (priceTouched) {
-      // Manuelle Abweichung vom Listen- oder Kundenpreis sichtbar halten
-      data.priceSource = "MANUAL";
+      // Manuelle Abweichung vom Listen- oder Kundenpreis sichtbar halten. Entspricht der eingegebene
+      // Preis wieder dem Preis der Liste am Stichtag, ist es keine Abweichung mehr.
+      const regular = item.serviceId
+        ? await resolvePrice(tx, { serviceId: item.serviceId, companyId: version.quote.companyId, date: version.priceDate, quantityMilli: patch.quantityMilli ?? item.quantityMilli })
+        : null;
+      if (regular && regular.unitPriceCents !== null && regular.unitPriceCents === patch.unitPriceCents) {
+        data.priceSource = regular.source;
+        data.listPriceCents = regular.listPriceCents;
+        data.priceVersionId = regular.priceVersionId;
+      } else {
+        data.priceSource = "MANUAL";
+        manualPrice = true;
+      }
     } else if (patch.quantityMilli !== undefined && patch.quantityMilli !== item.quantityMilli && item.serviceId && (item.priceSource === "LIST" || item.priceSource === "TIER")) {
       // Staffelpreis folgt der Menge, solange der Preis nicht manuell gesetzt wurde
       const price = await resolvePrice(tx, { serviceId: item.serviceId, companyId: version.quote.companyId, date: version.priceDate, quantityMilli: patch.quantityMilli });
@@ -252,14 +282,34 @@ export async function updateItem(input: { itemId: string; patch: ItemPatch; expe
         data.priceVersionId = price.priceVersionId;
       }
     }
-    if (patch.optionGroup !== undefined) data.optionGroup = patch.optionGroup?.trim() || null;
+    const group = patch.optionGroup !== undefined ? patch.optionGroup?.trim() || null : item.optionGroup;
+    if (patch.optionGroup !== undefined) data.optionGroup = group;
+    if (group !== null && group !== item.optionGroup) {
+      // Kommt eine Position zu einer bestehenden Variante, übernimmt sie deren Art (Pflicht oder
+      // optional) und steht als Alternative da, solange dort schon eine Möglichkeit vorgewählt ist.
+      const members = version.items.filter((i) => i.optionGroup === group && i.id !== item.id);
+      if (members.length) {
+        const optional = patch.isOptional ?? members[0].isOptional;
+        if (patch.isOptional === undefined) data.isOptional = optional;
+        if (patch.selected === undefined) data.selected = members.some((m) => m.selected) ? false : optional ? item.selected : true;
+      }
+    }
     const updated = await tx.quoteItem.update({ where: { id: item.id }, data });
-    // In einer Variantengruppe bleibt genau eine Möglichkeit vorgewählt.
-    if (updated.optionGroup && updated.selected) {
-      await tx.quoteItem.updateMany({ where: { quoteVersionId: version.id, optionGroup: updated.optionGroup, id: { not: updated.id } }, data: { selected: false } });
+    if (updated.optionGroup) {
+      const others = { quoteVersionId: version.id, optionGroup: updated.optionGroup, id: { not: updated.id } };
+      // Ob eine Variante Pflicht oder optional ist, gilt für alle ihre Möglichkeiten.
+      if (patch.isOptional !== undefined) await tx.quoteItem.updateMany({ where: others, data: { isOptional: updated.isOptional } });
+      // Höchstens eine Möglichkeit ist vorgewählt.
+      if (updated.selected) await tx.quoteItem.updateMany({ where: others, data: { selected: false } });
     }
     if (!updated.optionGroup && !updated.isOptional && !updated.selected) await tx.quoteItem.update({ where: { id: updated.id }, data: { selected: true } });
-    if (priceTouched) {
+    // In einer Pflichtvariante ist immer eine Möglichkeit vorgewählt – auch in der Variante, die die Position verlassen hat.
+    for (const name of new Set([updated.optionGroup, item.optionGroup])) {
+      if (!name) continue;
+      const members = await tx.quoteItem.findMany({ where: { quoteVersionId: version.id, optionGroup: name }, orderBy: { sortOrder: "asc" } });
+      if (members.length && !members.every((m) => m.isOptional) && !members.some((m) => m.selected)) await tx.quoteItem.update({ where: { id: members[0].id }, data: { selected: true } });
+    }
+    if (manualPrice) {
       await audit(
         {
           actorUserId: actor.userId,
@@ -297,26 +347,150 @@ export async function removeItem(itemId: string, actor: Actor) {
   });
 }
 
-export async function moveItem(itemId: string, direction: "up" | "down", actor: Actor) {
+/** Abschnitt, in dem eine Position im Angebot steht: einmalig, monatlich oder direkt bezahltes Werbebudget. */
+export function itemSection(item: { billing: "ONE_TIME" | "MONTHLY"; costKind: "FEE" | "THIRD_PARTY" | "MEDIA_BUDGET"; mediaPayer?: "CLIENT_DIRECT" | "VIA_AGENCY" | null }): "ONE_TIME" | "MONTHLY" | "MEDIA" {
+  return isDirectMedia(item) ? "MEDIA" : item.billing;
+}
+
+/**
+ * Verschiebt eine Position um einen Platz. Mit `withinGroup` zählt nur die Nachbarposition im
+ * selben Abschnitt des Angebots (einmalig, monatlich, Werbebudget) – so wie sie im Dokument steht.
+ */
+export async function moveItem(itemId: string, direction: "up" | "down", actor: Actor, opts: { withinGroup?: boolean } = {}) {
   return db.$transaction(async (tx) => {
     const item = await tx.quoteItem.findUnique({ where: { id: itemId } });
     if (!item) return;
     const version = await lockVersion(tx, item.quoteVersionId);
     assertDraft(version);
     const index = version.items.findIndex((i) => i.id === itemId);
-    const target = direction === "up" ? index - 1 : index + 1;
+    const step = direction === "up" ? -1 : 1;
+    let target = index + step;
+    if (opts.withinGroup) {
+      const section = itemSection(item);
+      while (target >= 0 && target < version.items.length && itemSection(version.items[target]) !== section) target += step;
+    }
     if (target < 0 || target >= version.items.length) return;
     const order = version.items.map((i) => i.id);
-    [order[index], order[target]] = [order[target], order[index]];
-    for (let i = 0; i < order.length; i++) await tx.quoteItem.update({ where: { id: order[i] }, data: { sortOrder: i } });
+    order.splice(index, 1);
+    order.splice(target, 0, itemId);
+    const current = new Map(version.items.map((i) => [i.id, i.sortOrder]));
+    for (let i = 0; i < order.length; i++) if (current.get(order[i]) !== i) await tx.quoteItem.update({ where: { id: order[i] }, data: { sortOrder: i } });
     await touch(tx, version.id);
     void actor;
+  });
+}
+
+/** Legt eine Kopie der Position direkt darunter an (z. B. als Ausgangspunkt für eine Variante). */
+export async function duplicateItem(itemId: string, actor: Actor) {
+  return db.$transaction(async (tx) => {
+    const item = await tx.quoteItem.findUnique({ where: { id: itemId } });
+    if (!item) throw new ActionError("Die Position wurde nicht gefunden.");
+    const version = await lockVersion(tx, item.quoteVersionId);
+    assertDraft(version);
+    const { id: _id, deliverables, contractTerms, ...rest } = item;
+    for (const other of version.items) if (other.sortOrder > item.sortOrder) await tx.quoteItem.update({ where: { id: other.id }, data: { sortOrder: other.sortOrder + 1 } });
+    const copy = await tx.quoteItem.create({
+      data: {
+        ...rest,
+        sortOrder: item.sortOrder + 1,
+        // In einer Variantengruppe bleibt das Original vorgewählt.
+        selected: item.optionGroup ? false : item.selected,
+        deliverables: deliverables as Prisma.InputJsonValue,
+        contractTerms: (contractTerms ?? undefined) as Prisma.InputJsonValue | undefined,
+      },
+    });
+    await touch(tx, version.id);
+    void actor;
+    return copy;
+  });
+}
+
+/**
+ * Setzt den Preis einer Katalogposition auf den Preis zurück, der am Preisstichtag der Fassung
+ * gilt (Listen-, Staffel- oder Kundenpreis). Der Stichtag selbst bleibt, wie er ist.
+ */
+export async function resetItemPrice(itemId: string, actor: Actor) {
+  return db.$transaction(async (tx) => {
+    const found = await tx.quoteItem.findUnique({ where: { id: itemId } });
+    if (!found) throw new ActionError("Die Position wurde nicht gefunden.");
+    const version = await lockVersion(tx, found.quoteVersionId);
+    assertDraft(version);
+    const item = version.items.find((i) => i.id === found.id);
+    if (!item) throw new ActionError("Die Position wurde inzwischen entfernt.");
+    if (!item.serviceId) throw new ActionError("Eine freie Position hat keinen Listenpreis.");
+    const price = await resolvePrice(tx, { serviceId: item.serviceId, companyId: version.quote.companyId, date: version.priceDate, quantityMilli: item.quantityMilli });
+    if (price.unitPriceCents === null) throw new ActionError(`Für „${item.title}“ gilt am Preisstichtag ${formatDay(version.priceDate)} kein Listenpreis.`);
+    const updated = await tx.quoteItem.update({
+      where: { id: item.id },
+      data: { unitPriceCents: price.unitPriceCents, listPriceCents: price.listPriceCents, priceVersionId: price.priceVersionId, priceSource: price.source },
+    });
+    await audit(
+      {
+        actorUserId: actor.userId,
+        action: "quote.price_reset",
+        entityType: "QuoteItem",
+        entityId: item.id,
+        summary: `Preis für „${item.title}“ in ${version.quote.number} auf den Preis der Liste zurückgesetzt`,
+        before: { unitPriceCents: item.unitPriceCents, priceSource: item.priceSource },
+        after: { unitPriceCents: price.unitPriceCents, priceSource: price.source },
+        companyId: version.quote.companyId,
+      },
+      tx,
+    );
+    await touch(tx, version.id);
+    return updated;
+  });
+}
+
+/**
+ * Übernimmt für die gewählten Positionen eines Entwurfs die Preise, die am neuen Stichtag gelten,
+ * und setzt den Preisstichtag der Fassung. Positionen, die bewusst beim bisherigen Preis bleiben,
+ * werden als manuelle Abweichung von der neuen Liste gekennzeichnet – nichts ändert sich still.
+ */
+export async function adoptPriceList(input: { versionId: string; itemIds: string[]; date: Date; expectedVersion?: number | null }, actor: Actor) {
+  return db.$transaction(async (tx) => {
+    const version = await lockVersion(tx, input.versionId);
+    assertDraft(version);
+    if (input.expectedVersion !== undefined && input.expectedVersion !== null && input.expectedVersion !== version.lockVersion) throw new ConflictError();
+    if (!actor.userId) throw new ActionError("Neue Preise kann nur eine angemeldete Person aus der Agentur übernehmen.");
+    const chosen = new Set(input.itemIds);
+    const changes = await applyPriceListUpdate(tx, { quoteVersionId: version.id, itemIds: input.itemIds, date: input.date, userId: actor.userId });
+    const kept: { title: string; unitPriceCents: number; listPriceCents: number | null }[] = [];
+    for (const item of version.items) {
+      if (!item.serviceId || chosen.has(item.id)) continue;
+      const price = await resolvePrice(tx, { serviceId: item.serviceId, companyId: version.quote.companyId, date: input.date, quantityMilli: item.quantityMilli });
+      if (price.unitPriceCents === null) continue;
+      if (price.unitPriceCents === item.unitPriceCents) {
+        // Der Preis entspricht der Liste am neuen Stichtag: nur den Bezug nachziehen.
+        await tx.quoteItem.update({ where: { id: item.id }, data: { listPriceCents: price.listPriceCents, priceVersionId: price.priceVersionId, priceSource: price.source } });
+      } else {
+        await tx.quoteItem.update({ where: { id: item.id }, data: { listPriceCents: price.listPriceCents, priceVersionId: price.priceVersionId, priceSource: "MANUAL" } });
+        kept.push({ title: item.title, unitPriceCents: item.unitPriceCents, listPriceCents: price.listPriceCents });
+      }
+    }
+    if (kept.length) {
+      await audit(
+        {
+          actorUserId: actor.userId,
+          action: "quote.prices_kept",
+          entityType: "QuoteVersion",
+          entityId: version.id,
+          summary: `${kept.length === 1 ? "Eine Position bleibt" : `${kept.length} Positionen bleiben`} in ${version.quote.number} (Version ${version.versionNo}) beim bisherigen Preis`,
+          after: { kept },
+          companyId: version.quote.companyId,
+        },
+        tx,
+      );
+    }
+    return { changes, kept };
   });
 }
 
 export interface VersionPatch {
   title?: string;
   contactId?: string | null;
+  /** Verantwortliche Person in der Agentur. */
+  ownerId?: string | null;
   intro?: string;
   outro?: string;
   validUntil?: Date | null;
@@ -331,17 +505,24 @@ export async function updateVersion(input: { versionId: string; patch: VersionPa
     const version = await lockVersion(tx, input.versionId);
     assertDraft(version);
     if (input.expectedVersion !== undefined && input.expectedVersion !== null && input.expectedVersion !== version.lockVersion) throw new ConflictError();
-    const { title, contactId, paymentPlan, ...rest } = input.patch;
+    const { title, contactId, ownerId, paymentPlan, ...rest } = input.patch;
     if (paymentPlan) {
       const problem = validatePaymentPlan(paymentPlan);
       if (problem) throw new ActionError(problem, { paymentPlan: problem });
     }
-    if (title !== undefined || contactId !== undefined) {
+    if (title !== undefined || contactId !== undefined || ownerId !== undefined) {
       if (contactId) {
         const contact = await tx.contact.findFirst({ where: { id: contactId, companyId: version.quote.companyId } });
         if (!contact) throw new ActionError("Der Kontakt gehört nicht zu diesem Kunden.");
       }
-      await tx.quote.update({ where: { id: version.quoteId }, data: { ...(title !== undefined ? { title } : {}), ...(contactId !== undefined ? { contactId } : {}) } });
+      if (ownerId) {
+        const owner = await tx.user.findFirst({ where: { id: ownerId, active: true, role: { not: "CLIENT" } }, select: { id: true } });
+        if (!owner) throw new ActionError("Verantwortlich kann nur eine aktive Person aus der Agentur sein.", { ownerId: "Bitte eine Person wählen." });
+      }
+      await tx.quote.update({
+        where: { id: version.quoteId },
+        data: { ...(title !== undefined ? { title } : {}), ...(contactId !== undefined ? { contactId } : {}), ...(ownerId !== undefined ? { ownerId } : {}) },
+      });
     }
     const updated = await tx.quoteVersion.update({
       where: { id: version.id },
@@ -369,9 +550,42 @@ export function sendProblems(version: {
   const plan = parsePaymentPlan(version.paymentPlan);
   const planProblem = validatePaymentPlan(plan);
   if (planProblem) problems.push(planProblem);
-  if (!version.items.some((i) => i.selected || i.isOptional || i.optionGroup)) problems.push("Es ist keine Position gewählt.");
+  if (version.items.length > 0 && !version.items.some((i) => i.selected || i.isOptional || i.optionGroup)) problems.push("Es ist keine Position gewählt.");
   if (!version.quote.contact) problems.push("Es ist kein Kontakt als Empfänger gewählt.");
   return problems;
+}
+
+type MailVersion = {
+  id: string;
+  quoteId: string;
+  validUntil: Date | null;
+  quote: { number: string; title: string; contact: { salutation: string | null; firstName: string; lastName: string } | null };
+};
+
+/** Nachricht, mit der eine Version an den Kontakt geht – dieselbe Zusammenstellung für Vorschau und Versand. */
+function sentMail(version: MailVersion, message?: string | null): Pick<MailInput, "templateKey" | "subject" | "body" | "vars"> {
+  const contact = version.quote.contact;
+  return {
+    templateKey: "quote.sent",
+    subject: "Ihr Angebot {nummer} von {agentur}",
+    body: "{anrede}\n\nIhr Angebot „{titel}“ liegt für Sie bereit. Sie können es im Kundenportal prüfen, Optionen wählen und verbindlich annehmen:\n{link}\n\nDas Angebot ist bis zum {gueltig_bis} gültig.{nachricht}",
+    vars: {
+      anrede: !contact ? "Guten Tag," : contact.salutation ? `Guten Tag ${contact.salutation} ${contact.lastName},` : `Guten Tag ${contact.firstName} ${contact.lastName},`,
+      nummer: version.quote.number,
+      titel: version.quote.title,
+      link: `${APP_URL()}/portal/angebote/${version.quoteId}`,
+      gueltig_bis: formatDay(version.validUntil),
+      nachricht: message?.trim() ? `\n\n${message.trim()}` : "",
+    },
+  };
+}
+
+/** Zeigt vor dem Versand, welche E-Mail der Kontakt erhält. Liefert null, wenn kein Kontakt mit E-Mail gewählt ist. */
+export async function previewQuoteMail(versionId: string, message?: string | null, client: Db = db): Promise<{ to: string; toName: string; subject: string; body: string } | null> {
+  const version = await client.quoteVersion.findUnique({ where: { id: versionId }, include: { quote: { include: { contact: true } } } });
+  if (!version?.quote.contact?.email) return null;
+  const mail = await composeMail(sentMail(version, message), client);
+  return { to: version.quote.contact.email, toName: `${version.quote.contact.firstName} ${version.quote.contact.lastName}`, ...mail };
 }
 
 /**
@@ -443,17 +657,7 @@ export async function sendQuote(input: { versionId: string; message?: string | n
           {
             to: contact.email,
             toName: `${contact.firstName} ${contact.lastName}`,
-            templateKey: "quote.sent",
-            subject: "Ihr Angebot {nummer} von {agentur}",
-            body: "{anrede}\n\nIhr Angebot „{titel}“ liegt für Sie bereit. Sie können es im Kundenportal prüfen, Optionen wählen und verbindlich annehmen:\n{link}\n\nDas Angebot ist bis zum {gueltig_bis} gültig.{nachricht}",
-            vars: {
-              anrede: contact.salutation ? `Guten Tag ${contact.salutation} ${contact.lastName},` : `Guten Tag ${contact.firstName} ${contact.lastName},`,
-              nummer: version.quote.number,
-              titel: version.quote.title,
-              link: `${APP_URL()}/portal/angebote/${version.quoteId}`,
-              gueltig_bis: formatDay(version.validUntil),
-              nachricht: input.message?.trim() ? `\n\n${input.message.trim()}` : "",
-            },
+            ...sentMail(version, input.message),
             dedupeKey: `quote.sent:${version.id}`,
             relatedType: "QuoteVersion",
             relatedId: version.id,
@@ -479,7 +683,14 @@ export async function createNewVersion(quoteId: string, actor: Actor) {
     if (quote.status === "ACCEPTED") throw new ActionError("Das Angebot ist bereits angenommen. Änderungen am Auftrag erfolgen über einen Nachtrag.");
     const latest = quote.versions[0];
     const draft = quote.versions.find((v) => v.status === "DRAFT");
-    if (draft) return draft;
+    if (draft) {
+      // Ein zurückgezogenes, abgelehntes oder abgelaufenes Angebot wird mit seinem Entwurf wieder aufgenommen.
+      if (quote.status === "DECLINED" || quote.status === "EXPIRED" || quote.status === "WITHDRAWN") {
+        await tx.quote.update({ where: { id: quoteId }, data: { status: "DRAFT" } });
+        await audit({ actorUserId: actor.userId, action: "quote.reopened", entityType: "Quote", entityId: quoteId, summary: `Angebot ${quote.number} wieder aufgenommen`, companyId: quote.companyId }, tx);
+      }
+      return draft;
+    }
     const agency = await loadAgency(tx);
     const now = today(agency.timezone);
     const minValid = addDays(now, agency.quoteValidDays);
@@ -507,6 +718,27 @@ export async function createNewVersion(quoteId: string, actor: Actor) {
     await tx.quote.update({ where: { id: quoteId }, data: { status: quote.status === "DECLINED" || quote.status === "EXPIRED" || quote.status === "WITHDRAWN" ? "DRAFT" : quote.status } });
     await audit({ actorUserId: actor.userId, action: "quote.version_created", entityType: "Quote", entityId: quoteId, summary: `Version ${version.versionNo} von ${quote.number} angelegt`, companyId: quote.companyId }, tx);
     return version;
+  });
+}
+
+/**
+ * Verwirft den Entwurf einer Folgeversion. Die zuletzt versandte Fassung bleibt unverändert;
+ * der Zustand des Angebots richtet sich wieder nach ihr.
+ */
+export async function discardDraftVersion(versionId: string, actor: Actor) {
+  return db.$transaction(async (tx) => {
+    const version = await lockVersion(tx, versionId);
+    assertDraft(version);
+    const others = await tx.quoteVersion.findMany({ where: { quoteId: version.quoteId, id: { not: version.id } }, orderBy: { versionNo: "desc" } });
+    if (others.length === 0) throw new ActionError("Dies ist die einzige Fassung des Angebots. Ziehen Sie das Angebot zurück, wenn es nicht mehr gebraucht wird.");
+    await tx.quoteVersion.delete({ where: { id: version.id } });
+    const agency = await loadAgency(tx);
+    const latest = others[0];
+    const status =
+      latest.status === "SENT" ? (latest.validUntil && latest.validUntil < today(agency.timezone) ? "EXPIRED" : "SENT") : latest.status === "DECLINED" ? "DECLINED" : latest.status === "ACCEPTED" ? "ACCEPTED" : "WITHDRAWN";
+    await tx.quote.update({ where: { id: version.quoteId }, data: { status } });
+    await audit({ actorUserId: actor.userId, action: "quote.version_discarded", entityType: "Quote", entityId: version.quoteId, summary: `Entwurf der Version ${version.versionNo} von ${version.quote.number} verworfen`, companyId: version.quote.companyId }, tx);
+    return { quoteId: version.quoteId, versionNo: latest.versionNo };
   });
 }
 
