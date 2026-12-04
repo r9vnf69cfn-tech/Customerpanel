@@ -69,6 +69,9 @@ export default async function OrderFileLayout({ children, params }: { children: 
         <Link href="/auftraege" className="inline-flex items-center gap-1.5 text-sm text-ink-mute hover:text-ink">
           <Icon name="arrow-left" size={12} /> Aufträge
         </Link>
+        <Link href={`/assistent?auftrag=${order.id}`} className="btn btn-quiet btn-sm ml-auto">
+          <Icon name="sparkle" size={13} /> Assistent
+        </Link>
         {perms.manage && (
           <div className="flex flex-wrap items-center gap-1">
             <Dialog trigger={<><Icon name="edit" size={13} /> Kopfdaten bearbeiten</>} triggerClassName="btn btn-quiet btn-sm" title="Kopfdaten des Auftrags" wide>

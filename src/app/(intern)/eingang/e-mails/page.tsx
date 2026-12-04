@@ -56,7 +56,7 @@ export default async function InboundEmailsPage({ searchParams }: { searchParams
         description="Antworten von Kunden, die per E-Mail kamen. Was sich eindeutig einem Auftrag zuordnen ließ, steht bereits in dessen Verlauf. Alles andere ordnen Sie hier zu oder verwerfen es."
       />
 
-      <nav aria-label="Zustand" className="mb-4 flex flex-wrap gap-1 border-b border-line pb-3">
+      <nav aria-label="Zustand" className="mb-4 flex flex-wrap gap-1">
         {FILTERS.map((f) => (
           <Link key={f} href={hrefWith(PATH, {}, { zustand: f === "pruefen" ? null : f })} className={`btn btn-sm ${!single && f === filter ? "btn-secondary" : "btn-quiet"}`} aria-current={!single && f === filter ? "page" : undefined}>
             {FILTER_LABEL[f]} <span className="num text-ink-mute">{countOf(FILTER_STATUS[f])}</span>

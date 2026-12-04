@@ -49,6 +49,11 @@ export default async function InboxPage({ searchParams }: { searchParams: Promis
           ) : undefined
         }
       />
+      <p className="mb-4 text-sm">
+        <a href="/eingang/e-mails" className="link">
+          Eingegangene E-Mails zuordnen
+        </a>
+      </p>
       <div className="mb-4">
         <FilterBar label="Eingang filtern">
           <FilterSelect name="zustand" label="Zustand" defaultValue={state === "alle" ? "alle" : undefined} allLabel="Ungelesen" options={[{ value: "alle", label: "Alle Einträge" }]} />

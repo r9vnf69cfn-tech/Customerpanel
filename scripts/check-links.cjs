@@ -4,8 +4,9 @@
 //
 // Meldet sich je Rolle an, öffnet die Startseiten dieser Rolle, sammelt dort und in der Navigation
 // alle internen Verweise und ruft jeden einmal ab. Gemeldet werden 404 und 5xx sowie Seiten, die
-// einen Anwendungsfehler zeigen. 403 ist kein Befund, solange der Verweis nicht aus der eigenen
-// Navigation stammt – dort wäre es ein Verweis auf etwas, das die Rolle gar nicht öffnen darf.
+// einen Anwendungsfehler zeigen. 403 ist kein Befund, solange der Verweis nicht aus einer
+// Navigation (Kopf, Reiter, Seitenleiste) stammt – dort wäre es ein Verweis auf etwas, das die
+// Rolle gar nicht öffnen darf. Startadressen, die einer Rolle fehlen, dürfen 403 liefern.
 // Liest nur. Abmelden, Dateiabrufe mit Verbrauch (Freigabelinks) und externe Adressen bleiben aus.
 // Rückgabewert 1 bei Befunden.
 const path = require("node:path");
@@ -80,7 +81,7 @@ async function linksOn(page) {
           broken = String(error.message).split("\n")[0];
         }
         if (status === 403) forbidden += 1;
-        const bad = broken || status === 404 || status >= 500 || status === 0 || (status === 403 && (item.nav || item.from === "Start") && role.label !== "Freelancer" && item.from !== "Start");
+        const bad = broken || status === 404 || status >= 500 || status === 0 || (status === 403 && item.nav && item.from !== "Start");
         if (bad) findings.push(`${role.label}: ${broken || status} ${target} (Verweis auf ${item.from}${item.nav ? ", Navigation" : ""})`);
       }
       frontier = next;

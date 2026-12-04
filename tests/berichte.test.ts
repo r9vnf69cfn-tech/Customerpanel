@@ -44,7 +44,7 @@ beforeAll(async () => {
   lead = actor(base.users.lead);
   const item = await db.orderItem.findFirstOrThrow({ where: { orderId: main.orderId, domain: "GOOGLE_ADS", costKind: "FEE" } });
   itemId = item.id;
-  accountId = (await addAdsAccount({ orderId: main.orderId, orderItemId: item.id, platform: "GOOGLE_ADS", name: "Testkonto" }, lead)).id;
+  accountId = (await addAdsAccount({ orderId: main.orderId, orderItemId: item.id, platform: "GOOGLE_ADS", name: "Testkonto" }, lead)).account.id;
   // Tag 1 und 2 vollständig, Tag 3 fehlt, Tag 4 ohne Conversions (Messung ausgefallen)
   const values = (clicks: number, conversions: number | null) => ({ impressions: clicks * 10, clicks, costCents: clicks * 100, conversions, conversionValueCents: null, reach: null });
   await saveManualMetric({ orderId: main.orderId, orderItemId: item.id, accountId, date: from, values: values(10, 1), today: now }, lead);

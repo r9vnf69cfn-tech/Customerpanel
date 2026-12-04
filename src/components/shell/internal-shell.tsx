@@ -52,6 +52,7 @@ export async function InternalShell({ user, children }: { user: SessionUser; chi
     ...main,
     ...more,
     { href: "/eingang", label: "Eingang", icon: "inbox", keywords: "benachrichtigungen postfach" },
+    { href: "/assistent", label: "Assistent", icon: "sparkle", keywords: "versprochen zusagen gespräch vorbereiten notizen startklar prüfung vorlage" },
     { href: "/einstellungen/konto", label: "Mein Konto", icon: "user", keywords: "passwort anmeldung profil" },
   ];
   return (

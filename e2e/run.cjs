@@ -16,7 +16,6 @@ const path = require("node:path");
 
 const ROOT = path.join(__dirname, "..");
 const NOT_A_CHECK = new Set(["lib.cjs", "shot.cjs", "run.cjs"]);
-// Prüfungen, die nur lesen – sie brauchen keinen frischen Stand, wenn zuvor nichts verändert wurde.
 const args = process.argv.slice(2);
 const flags = new Set(args.filter((a) => a.startsWith("--")));
 const wanted = args.filter((a) => !a.startsWith("--")).map((a) => a.replace(/\.cjs$/, ""));

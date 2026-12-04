@@ -633,6 +633,8 @@ export interface SchedulerView {
   lastSuccessAt: Date | null;
   lastErrorAt: Date | null;
   lastError: string | null;
+  /** Länger als 26 Stunden kein Lauf (oder noch nie). */
+  stale: boolean;
   steps: SchedulerStep[];
 }
 
@@ -647,6 +649,7 @@ export async function schedulerView(): Promise<SchedulerView> {
     lastSuccessAt: integration?.lastSuccessAt ?? null,
     lastErrorAt: integration?.lastErrorAt ?? null,
     lastError: integration?.lastError ?? null,
+    stale: !integration?.lastRunAt || Date.now() - integration.lastRunAt.getTime() > 26 * 3_600_000,
     steps: Array.isArray(config.steps) ? config.steps.filter((s) => s && typeof s.key === "string") : [],
   };
 }

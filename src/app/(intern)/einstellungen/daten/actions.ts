@@ -24,7 +24,6 @@ import {
   startCustomerOffboarding,
   type RetentionRule,
 } from "@/server/retention";
-import { DATA_PATH } from "./tabs";
 
 // Jede Aktion prüft das Recht und den Zugriff auf genau den betroffenen Kunden oder Auftrag.
 // Die Fachlogik steht in src/server/data-export.ts und src/server/retention.ts.
@@ -118,8 +117,8 @@ export const runRetentionAction = formAction(
 export const startCustomerOffboardingAction = formAction(z.object({ companyId: zId }), async (data) => {
   const user = await actionUser("settings.agency");
   await assertCompanyAccess(user, data.companyId);
-  await startCustomerOffboarding(data.companyId, actorOf(user));
-  return { redirectTo: `${DATA_PATH}/offboarding?kunde=${data.companyId}` };
+  const result = await startCustomerOffboarding(data.companyId, actorOf(user));
+  return { message: result.changed ? "Offboarding begonnen. Die Schritte der Prüfliste sind jetzt freigeschaltet." : "Das Offboarding läuft bereits." };
 });
 
 export const cancelCustomerOffboardingAction = formAction(z.object({ companyId: zId }), async (data) => {

@@ -289,7 +289,9 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
       if (!dirty) setDef(initial);
     }
   }
-  const locked = useMemo(() => new Set(publishedKeys), [publishedKeys]);
+  const published = useMemo(() => new Set(publishedKeys), [publishedKeys]);
+  // In dieser Sitzung angelegte Einträge: Ihre Kennung bleibt änderbar, auch wenn sie (noch) mit einer veröffentlichten kollidiert.
+  const [created, setCreated] = useState<Set<string>>(new Set());
   // Kennungen, die noch dem Titel folgen (neu angelegte Einträge).
   const auto = useRef(new Set<string>());
 
@@ -333,42 +335,66 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
   const fresh = (kind: Parameters<typeof taken>[0], title: string) => {
     const key = makeKey(title, taken(kind));
     auto.current.add(`${kind}:${key}`);
+    setCreated((c) => new Set(c).add(`${kind}:${key}`));
     return key;
   };
-  const rename = (kind: "question" | "material" | "milestone" | "task", from: string, to: string) => {
+  type Keyed = { key: string };
+  /** Benennt genau diesen Eintrag um. Verweise wandern nur mit, wenn die alte Kennung eindeutig war. */
+  const rename = (kind: "question" | "material" | "milestone" | "task", target: Keyed, to: string) => {
+    const from = target.key;
     if (from === to) return;
+    const unique = taken(kind).filter((k) => k === from).length === 1;
     setDirty(true);
+    setCreated((c) => {
+      if (!c.has(`${kind}:${from}`)) return c;
+      const next = new Set(c);
+      next.delete(`${kind}:${from}`);
+      next.add(`${kind}:${to}`);
+      return next;
+    });
     setDef((d) => {
-      const swap = (list: string[] | undefined) => (list ? list.map((k) => (k === from ? to : k)) : list);
+      const ref = (key: string | undefined) => unique && key === from;
+      const swap = (list: string[] | undefined) => (list && unique ? list.map((k) => (k === from ? to : k)) : list);
+      const own = <T extends Keyed>(row: T): T => (row === target ? { ...row, key: to } : row);
       if (kind === "question") {
-        return { ...d, briefing: d.briefing.map((s) => ({ ...s, questions: s.questions.map((q) => ({ ...q, key: q.key === from ? to : q.key, ...(q.dependsOn?.key === from ? { dependsOn: { ...q.dependsOn, key: to } } : {}) })) })) };
+        return { ...d, briefing: d.briefing.map((s) => ({ ...s, questions: s.questions.map((q) => ({ ...own(q), ...(q.dependsOn && ref(q.dependsOn.key) ? { dependsOn: { ...q.dependsOn, key: to } } : {}) })) })) };
       }
-      if (kind === "material") return { ...d, materials: d.materials.map((m) => (m.key === from ? { ...m, key: to } : m)), tasks: d.tasks.map((t) => ({ ...t, ...(t.blockedByMaterial ? { blockedByMaterial: swap(t.blockedByMaterial) } : {}) })) };
+      if (kind === "material") return { ...d, materials: d.materials.map(own), tasks: d.tasks.map((t) => ({ ...t, ...(t.blockedByMaterial ? { blockedByMaterial: swap(t.blockedByMaterial) } : {}) })) };
       if (kind === "milestone") {
         return {
           ...d,
-          milestones: d.milestones.map((m) => (m.key === from ? { ...m, key: to } : m)),
-          materials: d.materials.map((m) => (m.milestoneKey === from ? { ...m, milestoneKey: to } : m)),
-          tasks: d.tasks.map((t) => (t.milestoneKey === from ? { ...t, milestoneKey: to } : t)),
+          milestones: d.milestones.map(own),
+          materials: d.materials.map((m) => (ref(m.milestoneKey) ? { ...m, milestoneKey: to } : m)),
+          tasks: d.tasks.map((t) => (ref(t.milestoneKey) ? { ...t, milestoneKey: to } : t)),
         };
       }
-      return { ...d, tasks: d.tasks.map((t) => ({ ...t, key: t.key === from ? to : t.key, ...(t.dependsOn ? { dependsOn: swap(t.dependsOn) } : {}) })) };
+      return { ...d, tasks: d.tasks.map((t) => ({ ...own(t), ...(t.dependsOn ? { dependsOn: swap(t.dependsOn) } : {}) })) };
     });
   };
   /** Beim Verlassen des Titelfelds: Kennung eines neuen Eintrags an den Titel anpassen. */
-  const follow = (kind: "question" | "material" | "milestone" | "task", key: string, title: string) => {
+  const follow = (kind: "question" | "material" | "milestone" | "task", target: Keyed, title: string) => {
+    const key = target.key;
     if (!auto.current.has(`${kind}:${key}`) || !title.trim()) return;
-    const next = makeKey(title, taken(kind).filter((k) => k !== key));
+    const others = taken(kind);
+    others.splice(others.indexOf(key), 1);
+    const next = makeKey(title, others);
     if (next === key) return;
     auto.current.delete(`${kind}:${key}`);
     auto.current.add(`${kind}:${next}`);
-    rename(kind, key, next);
+    rename(kind, target, next);
   };
-  const manualKey = (kind: "question" | "material" | "milestone" | "task", from: string, to: string) => {
-    auto.current.delete(`${kind}:${from}`);
-    rename(kind, from, to);
+  const manualKey = (kind: "question" | "material" | "milestone" | "task", target: Keyed, to: string) => {
+    auto.current.delete(`${kind}:${target.key}`);
+    rename(kind, target, to);
   };
 
+  const locked = {
+    has: (id: string) => {
+      if (!published.has(id) || created.has(id)) return false;
+      const [kind, key] = [id.slice(0, id.indexOf(":")) as "question" | "material" | "milestone" | "task", id.slice(id.indexOf(":") + 1)];
+      return taken(kind).filter((k) => k === key).length === 1;
+    },
+  };
   const milestoneOptions = def.milestones.map((m) => ({ key: m.key, label: m.title || m.key }));
   const e = (path: string) => errors.get(path);
 
@@ -392,7 +418,7 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
     return (
       <div className="grid gap-x-5 gap-y-3.5 sm:grid-cols-2">
         <L label="Frage" error={e(`${path}.label`)} className="sm:col-span-2">
-          <input className="input" value={q.label} aria-invalid={e(`${path}.label`) ? true : undefined} onChange={(ev) => set({ label: ev.target.value })} onBlur={() => follow("question", q.key, q.label)} />
+          <input className="input" value={q.label} aria-invalid={e(`${path}.label`) ? true : undefined} onChange={(ev) => set({ label: ev.target.value })} onBlur={() => follow("question", q, q.label)} />
         </L>
         <L label="Feldtyp">
           <select className="input" value={q.type} onChange={(ev) => set({ type: ev.target.value as QuestionType })}>
@@ -452,7 +478,7 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
         <L label="Fachliche Kennung (gemeinsame Frage)" error={e(`${path}.factKey`)} hint="Gleiche Kennung in mehreren Vorlagen: Die Frage wird je Kunde nur einmal gestellt und bei Folgeaufträgen zur Bestätigung vorbelegt. Beispiel: company.opening_hours">
           <input className="input font-mono text-sm" value={q.factKey ?? ""} aria-invalid={e(`${path}.factKey`) ? true : undefined} onChange={(ev) => set({ factKey: ev.target.value.trim().toLowerCase() || undefined })} />
         </L>
-        <KeyField value={q.key} locked={locked.has(`question:${q.key}`)} error={e(`${path}.key`)} onChange={(v) => manualKey("question", q.key, v)} />
+        <KeyField value={q.key} locked={locked.has(`question:${q.key}`)} error={e(`${path}.key`)} onChange={(v) => manualKey("question", q, v)} />
       </div>
     );
   };
@@ -527,7 +553,7 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
       body={(m, i, set) => (
         <div className="grid gap-x-5 gap-y-3.5 sm:grid-cols-2">
           <L label="Was soll der Kunde liefern?" error={e(`materials.${i}.title`)} className="sm:col-span-2">
-            <input className="input" value={m.title} aria-invalid={e(`materials.${i}.title`) ? true : undefined} onChange={(ev) => set({ title: ev.target.value })} onBlur={() => follow("material", m.key, m.title)} />
+            <input className="input" value={m.title} aria-invalid={e(`materials.${i}.title`) ? true : undefined} onChange={(ev) => set({ title: ev.target.value })} onBlur={() => follow("material", m, m.title)} />
           </L>
           <L label="Hinweis für den Kunden" className="sm:col-span-2">
             <textarea className="input" rows={2} value={m.description ?? ""} onChange={(ev) => set({ description: ev.target.value })} />
@@ -552,7 +578,7 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
           <L label="Fachliche Kennung (gemeinsames Material)" error={e(`materials.${i}.factKey`)} hint="Gleiche Kennung in mehreren Vorlagen: wird je Auftrag nur einmal angefordert. Beispiel: brand.logo">
             <input className="input font-mono text-sm" value={m.factKey ?? ""} onChange={(ev) => set({ factKey: ev.target.value.trim().toLowerCase() || undefined })} />
           </L>
-          <KeyField value={m.key} locked={locked.has(`material:${m.key}`)} error={e(`materials.${i}.key`)} onChange={(v) => manualKey("material", m.key, v)} />
+          <KeyField value={m.key} locked={locked.has(`material:${m.key}`)} error={e(`materials.${i}.key`)} onChange={(v) => manualKey("material", m, v)} />
         </div>
       )}
       create={() => ({ key: fresh("material", "Neues Material"), title: "", required: true })}
@@ -605,13 +631,13 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
       body={(m, i, set) => (
         <div className="grid gap-x-5 gap-y-3.5 sm:grid-cols-2">
           <L label="Name" error={e(`milestones.${i}.title`)}>
-            <input className="input" value={m.title} aria-invalid={e(`milestones.${i}.title`) ? true : undefined} onChange={(ev) => set({ title: ev.target.value })} onBlur={() => follow("milestone", m.key, m.title)} />
+            <input className="input" value={m.title} aria-invalid={e(`milestones.${i}.title`) ? true : undefined} onChange={(ev) => set({ title: ev.target.value })} onBlur={() => follow("milestone", m, m.title)} />
           </L>
           <L label="Arbeitstage nach Auftragsstart" error={e(`milestones.${i}.offsetDays`)}>
             <Num value={m.offsetDays} onChange={(v) => set({ offsetDays: v ?? NaN })} invalid={!!e(`milestones.${i}.offsetDays`)} />
           </L>
           <Check label="Für Kunden im Portal sichtbar" checked={m.customerVisible} onChange={(v) => set({ customerVisible: v })} />
-          <KeyField value={m.key} locked={locked.has(`milestone:${m.key}`)} error={e(`milestones.${i}.key`)} onChange={(v) => manualKey("milestone", m.key, v)} />
+          <KeyField value={m.key} locked={locked.has(`milestone:${m.key}`)} error={e(`milestones.${i}.key`)} onChange={(v) => manualKey("milestone", m, v)} />
         </div>
       )}
       create={() => ({ key: fresh("milestone", "Neuer Meilenstein"), title: "", offsetDays: (def.milestones.at(-1)?.offsetDays ?? 0) + 5, customerVisible: true })}
@@ -640,7 +666,7 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
       body={(t, i, set) => (
         <div className="grid gap-x-5 gap-y-3.5 sm:grid-cols-2">
           <L label="Titel" error={e(`tasks.${i}.title`)} className="sm:col-span-2">
-            <input className="input" value={t.title} aria-invalid={e(`tasks.${i}.title`) ? true : undefined} onChange={(ev) => set({ title: ev.target.value })} onBlur={() => follow("task", t.key, t.title)} />
+            <input className="input" value={t.title} aria-invalid={e(`tasks.${i}.title`) ? true : undefined} onChange={(ev) => set({ title: ev.target.value })} onBlur={() => follow("task", t, t.title)} />
           </L>
           <L label="Beschreibung" className="sm:col-span-2">
             <textarea className="input" rows={2} value={t.description ?? ""} onChange={(ev) => set({ description: ev.target.value })} />
@@ -695,7 +721,7 @@ export function TemplateEditor({ templateId, initial, draftVersion, publishedKey
             {e(`tasks.${i}.needsBriefing`) && <p className="text-xs font-medium text-red">{e(`tasks.${i}.needsBriefing`)}</p>}
             <Check label="Für Kunden im Portal sichtbar" checked={!!t.customerVisible} onChange={(v) => set({ customerVisible: v })} />
           </div>
-          <KeyField value={t.key} locked={locked.has(`task:${t.key}`)} error={e(`tasks.${i}.key`)} onChange={(v) => manualKey("task", t.key, v)} />
+          <KeyField value={t.key} locked={locked.has(`task:${t.key}`)} error={e(`tasks.${i}.key`)} onChange={(v) => manualKey("task", t, v)} />
         </div>
       )}
       create={() => ({ key: fresh("task", "Neue Aufgabe"), title: "", role: "UNASSIGNED", offsetDays: def.tasks.at(-1)?.offsetDays ?? 0 })}

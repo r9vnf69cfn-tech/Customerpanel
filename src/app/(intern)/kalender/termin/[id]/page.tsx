@@ -142,6 +142,15 @@ export default async function MeetingPage({ params }: { params: Promise<{ id: st
             "intern"
           )}
         </Fact>
+        <Fact label="Vorbereitung">
+          {meeting.company ? (
+            <Link href={meeting.order ? `/assistent?auftrag=${meeting.order.id}&thema=gespraech` : `/assistent?kunde=${meeting.company.id}&thema=gespraech`} className="link">
+              Entscheidungen und offene Anliegen
+            </Link>
+          ) : (
+            "intern"
+          )}
+        </Fact>
         <Fact label="Im Kundenportal">{meeting.company ? (meeting.customerVisible ? "als Termin sichtbar" : "nicht sichtbar") : "–"}</Fact>
       </dl>
 
