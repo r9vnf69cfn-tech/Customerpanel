@@ -445,16 +445,14 @@ export async function prefillReport(reportId: string, actor: ReportActor): Promi
   if (report.status !== "DRAFT") throw new ActionError("Der Bericht ist veröffentlicht und lässt sich nicht mehr ändern.");
   if (!report.order) throw new ActionError("Der Bericht gehört zu keinem Auftrag – es gibt keine Projektdaten, aus denen er sich füllen ließe.");
   const texts = parseContent(report.content);
-  const [facts, decisions, upcoming] = await Promise.all([
+  const [facts, upcoming] = await Promise.all([
     workFacts(report.order.id, report.periodStart, report.periodEnd),
-    openDecisions(report.order.id),
     db.milestone.findMany({ where: { orderId: report.order.id, status: "PLANNED", customerVisible: true, plannedDate: { gt: report.periodEnd } }, orderBy: { plannedDate: "asc" }, take: 6, select: { title: true, plannedDate: true } }),
   ]);
   const proposal: Partial<ReportTexts> = {
     goal: report.order.promisedOutcome.trim(),
     workDone: workText(facts),
     nextSteps: upcoming.map((m) => `– ${m.title}${m.plannedDate ? ` (geplant ${formatDay(m.plannedDate)})` : ""}`).join("\n"),
-    decisions: decisions.map((d) => `– ${d.title}`).join("\n"),
   };
   const filled: string[] = [];
   const next: Record<string, unknown> = { ...(report.content as Record<string, unknown>) };
@@ -675,4 +673,15 @@ export async function buildReportDocument(view: ReportView, companyId: string, c
     outro: "",
     closing: "",
   };
+}
+
+/** Welche der festgehaltenen Entscheidungen heute noch offen sind (Schlüssel `ART:ID`). */
+export async function stillOpen(points: DecisionPoint[], client: Db = db): Promise<Set<string>> {
+  const ids = (kind: DecisionPoint["kind"]) => points.filter((p) => p.kind === kind).map((p) => p.id);
+  const [approvals, changes, queries] = await Promise.all([
+    ids("APPROVAL").length ? client.approvalRequest.findMany({ where: { id: { in: ids("APPROVAL") }, status: "OPEN" }, select: { id: true } }) : [],
+    ids("CHANGE").length ? client.changeRequest.findMany({ where: { id: { in: ids("CHANGE") }, status: "OFFERED" }, select: { id: true } }) : [],
+    ids("QUERY").length ? client.query.findMany({ where: { id: { in: ids("QUERY") }, status: "OPEN" }, select: { id: true } }) : [],
+  ]);
+  return new Set([...approvals.map((a) => `APPROVAL:${a.id}`), ...changes.map((c) => `CHANGE:${c.id}`), ...queries.map((q) => `QUERY:${q.id}`)]);
 }

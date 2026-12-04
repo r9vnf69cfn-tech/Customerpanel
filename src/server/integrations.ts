@@ -596,7 +596,7 @@ export interface InboundView {
 export async function inboundView(): Promise<InboundView> {
   const [integration, received, needsReview] = await Promise.all([db.integration.findUnique({ where: { key: INTEGRATION_KEYS.inbound } }), db.inboundEmail.count(), db.inboundEmail.count({ where: { status: "NEEDS_REVIEW" } })]);
   return {
-    secretSet: (process.env.INBOUND_EMAIL_SECRET ?? "").length >= 16,
+    secretSet: (process.env.INBOUND_EMAIL_SECRET ?? "").length >= 8,
     url: `${(process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/api/inbound/email`,
     lastSuccessAt: integration?.lastSuccessAt ?? null,
     lastErrorAt: integration?.lastErrorAt ?? null,
@@ -640,7 +640,7 @@ export async function schedulerView(): Promise<SchedulerView> {
   const integration = await db.integration.findUnique({ where: { key: INTEGRATION_KEYS.scheduler } });
   const config = (integration?.config ?? {}) as { steps?: SchedulerStep[] };
   return {
-    secretSet: (process.env.CRON_SECRET ?? "").length >= 16,
+    secretSet: (process.env.CRON_SECRET ?? "").length >= 8,
     internal: process.env.INTERNAL_SCHEDULER === "1",
     url: `${(process.env.APP_URL ?? "http://localhost:3000").replace(/\/$/, "")}/api/cron/tick`,
     lastRunAt: integration?.lastRunAt ?? null,

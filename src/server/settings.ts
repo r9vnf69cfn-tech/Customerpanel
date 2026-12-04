@@ -30,7 +30,7 @@ export interface SettingsActor {
 export type FlatValue = string | number | boolean | null;
 export type AgencyValues = Record<string, FlatValue>;
 
-export type AgencyGroupKey = "identity" | "address" | "contact" | "bank" | "company" | "formats" | "terms" | "mail" | "texts" | "design";
+export type AgencyGroupKey = "identity" | "address" | "contact" | "bank" | "company" | "formats" | "terms" | "mail" | "texts" | "portal" | "design";
 
 export interface AgencyField {
   /** Schlüssel der Angabe; Angaben in Dokumenttexten und Gestaltung tragen einen Punkt ("pdfDesign.accentColor"). */
@@ -59,6 +59,7 @@ export const AGENCY_GROUPS: { key: AgencyGroupKey; title: string; description: s
   { key: "terms", title: "Zahlungsziele und Fristen", description: "Vorgaben für neue Rechnungen und Angebote. Bestehende Belege behalten ihre Werte." },
   { key: "mail", title: "E-Mail-Absender und Signatur", description: "Absender aller E-Mails der Agentur und die Signatur unter jeder Nachricht." },
   { key: "texts", title: "Dokumenttexte", description: "Einleitungen, Schlusssätze und Hinweise auf Angeboten, Rechnungen und Zahlungserinnerungen." },
+  { key: "portal", title: "Texte im Kundenportal", description: "Hinweise, die Kunden im Portal lesen. Fragen und Hilfetexte des Briefings stehen in den Vorlagen der Leistungen." },
   { key: "design", title: "Gestaltung der Belege", description: "Akzentfarbe, Papierton und Fußzeile von PDF und Belegvorschau." },
 ];
 
@@ -113,6 +114,7 @@ export const AGENCY_FIELDS: AgencyField[] = [
   { key: "documentTexts.reminder1", label: "Zahlungserinnerung, Stufe 1", group: "texts", kind: "multiline", max: 1200, rows: 3, placeholders: REMINDER_VARS },
   { key: "documentTexts.reminder2", label: "Zahlungserinnerung, Stufe 2", group: "texts", kind: "multiline", max: 1200, rows: 3, placeholders: REMINDER_VARS },
   { key: "documentTexts.reminder3", label: "Zahlungserinnerung, Stufe 3", group: "texts", kind: "multiline", max: 1200, rows: 3, placeholders: REMINDER_VARS },
+  { key: "portalTexts.briefingIntro", label: "Briefing: Einleitung", group: "portal", kind: "multiline", max: 600, rows: 3, hint: "Steht im Kundenportal über jedem Briefing." },
   { key: "pdfDesign.accentColor", label: "Akzentfarbe", group: "design", kind: "color", required: true, hint: "Für Linien und Hervorhebungen, als #RRGGBB." },
   {
     key: "pdfDesign.paperTone",
@@ -158,7 +160,7 @@ export function agencyValues(agency: Agency): AgencyValues {
 
 /** Setzt Werte in eine Kopie der Agentureinstellungen ein (für Vorschau und Beispielbelege). */
 export function applyAgencyValues(agency: Agency, values: AgencyValues): Agency {
-  const next = { ...agency, documentTexts: { ...agency.documentTexts }, pdfDesign: { ...agency.pdfDesign } };
+  const next = { ...agency, documentTexts: { ...agency.documentTexts }, pdfDesign: { ...agency.pdfDesign }, portalTexts: { ...agency.portalTexts } };
   const target = next as unknown as Record<string, unknown>;
   for (const [key, value] of Object.entries(values)) {
     const [head, sub] = key.split(".");
@@ -463,6 +465,7 @@ export async function publishAgencyDraft(input: { expectedVersion?: number | nul
     const data: Record<string, unknown> = {};
     const documentTexts: Record<string, unknown> = { ...agency.documentTexts };
     const pdfDesign: Record<string, unknown> = { ...agency.pdfDesign };
+    const portalTexts: Record<string, unknown> = { ...agency.portalTexts };
     for (const key of keys) {
       before[key] = published[key];
       after[key] = checked[key];
@@ -473,6 +476,9 @@ export async function publishAgencyDraft(input: { expectedVersion?: number | nul
       } else if (head === "pdfDesign" && sub) {
         pdfDesign[sub] = checked[key];
         data.pdfDesign = pdfDesign;
+      } else if (head === "portalTexts" && sub) {
+        portalTexts[sub] = checked[key];
+        data.portalTexts = portalTexts;
       } else data[key] = checked[key];
     }
     if (logoChanged) {

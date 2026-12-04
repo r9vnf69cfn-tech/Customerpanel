@@ -28,6 +28,9 @@ export default async function PortalLayout({ children }: { children: ReactNode }
   if (await portalHasSupport(viewer)) destinations.push({ href: "/portal/support", label: "Support" });
   // Rechnungen sieht nur, wer in einem Auftrag Rechnungen empfängt (gleiche Regel wie die Seite selbst).
   if (invoiceRecipient > 0) destinations.push({ href: "/portal/rechnungen", label: "Rechnungen" });
+  // Berichte sieht, wer in mindestens einem Auftrag Berichte sehen darf (gleiche Regel wie die Seite selbst).
+  const reportReader = await db.orderContact.count({ where: { contactId: viewer.contactId, portalAccess: true, seesReports: true, order: { companyId: viewer.companyId, status: { not: "CANCELLED" } } } });
+  if (reportReader > 0) destinations.push({ href: "/portal/berichte", label: "Berichte" });
   return (
     <PortalShell
       identity={{ name: agency.name, logoUrl: agency.logoFileId ? "/api/agentur/logo" : null }}

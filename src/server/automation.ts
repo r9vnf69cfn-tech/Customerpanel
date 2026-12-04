@@ -1,4 +1,5 @@
 import "server-only";
+import { audit } from "@/lib/audit";
 import { addBusinessDays, addDays, formatDay, formatMonth, isWeekend, isoDay, parseDay, startOfMonth, today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { ActionError } from "@/lib/errors";
@@ -1062,7 +1063,7 @@ export async function updateRule(ruleKey: string, patch: RulePatch, userId: stri
     }
   }
   const steps = ruleSteps(rule, def).map((s) => ({ key: s.key, enabled: patch.steps && patch.steps[s.key] !== undefined ? patch.steps[s.key] : s.enabled }));
-  return db.automationRule.update({
+  const updated = await db.automationRule.update({
     where: { id: rule.id },
     data: {
       ...(patch.name !== undefined && patch.name.trim() ? { name: patch.name.trim() } : {}),
@@ -1074,6 +1075,15 @@ export async function updateRule(ruleKey: string, patch: RulePatch, userId: stri
       updatedById: userId,
     },
   });
+  const view = (r: AutomationRule) => ({ aktiv: r.enabled, ruhezeiten: r.respectQuietHours, bedingungen: ruleConditions(r, def), schritte: ruleSteps(r, def).filter((s) => s.enabled).map((s) => s.label), empfaenger: ruleRecipients(r, def).map((t) => RECIPIENT_LABELS[t]) });
+  const before = view(rule);
+  const after = view(updated);
+  if (JSON.stringify(before) !== JSON.stringify(after)) {
+    const what = before.aktiv !== after.aktiv && JSON.stringify({ ...before, aktiv: 0 }) === JSON.stringify({ ...after, aktiv: 0 }) ? (after.aktiv ? "fortgesetzt" : "pausiert") : "geändert";
+    const actor = await db.user.findUnique({ where: { id: userId }, select: { name: true } });
+    await audit({ actorUserId: actor ? userId : null, actorLabel: actor?.name ?? null, action: `automation.rule_${what === "geändert" ? "changed" : what === "pausiert" ? "paused" : "resumed"}`, entityType: "AutomationRule", entityId: rule.id, summary: `Regel „${updated.name}“ ${what}`, before, after });
+  }
+  return updated;
 }
 
 // ───────────────────────── Zeitgesteuerte Auslöser ─────────────────────────

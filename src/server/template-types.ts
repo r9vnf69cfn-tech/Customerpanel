@@ -290,7 +290,8 @@ export function makeKey(title: string, taken: Iterable<string>): string {
       .replace(/ä/g, "ae").replace(/ö/g, "oe").replace(/ü/g, "ue").replace(/ß/g, "ss")
       .replace(/[^a-z0-9]+/g, "_")
       .replace(/^_+|_+$/g, "")
-      .slice(0, 30) || "eintrag";
+      .slice(0, 30)
+      .replace(/_+$/, "") || "eintrag";
   let key = base;
   for (let n = 2; used.has(key); n++) key = `${base}_${n}`;
   return key;

@@ -7,7 +7,7 @@ import { DEFAULT_RETENTION, type Retention } from "@/lib/settings";
 import { deleteStoredFile } from "@/lib/storage";
 import { logActivity } from "@/server/activity";
 import { openCents } from "@/server/billing";
-import { archiveCompany } from "@/server/customers";
+import { archiveCompany, restoreCompany } from "@/server/customers";
 import { deactivateUser } from "@/server/users";
 import { Prisma } from "@/generated/prisma/client";
 
@@ -343,6 +343,13 @@ export async function restoreOrder(orderId: string, actor: DataActor): Promise<{
     await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "order.restored", entityType: "Order", entityId: order.id, orderId: order.id, companyId: order.companyId, summary: `Auftrag ${order.number} aus dem Archiv geholt`, before: { archived: true }, after: { archived: false } }, tx);
   });
   return { changed: true };
+}
+
+/** Holt einen Kunden aus dem Archiv zurück; ein abgeschlossenes Offboarding und sein Löschdatum entfallen. */
+export async function restoreArchivedCompany(companyId: string, actor: DataActor) {
+  const company = await restoreCompany(companyId, actor);
+  if (company.offboardingAt || company.deleteAfter) await db.company.update({ where: { id: companyId }, data: { offboardingAt: null, deleteAfter: null } });
+  return company;
 }
 
 // ── Offboarding eines Kunden ────────────────────────────────────────────────

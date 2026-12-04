@@ -31,6 +31,8 @@ export default async function OrdersPage({ searchParams }: { searchParams: Promi
   const where: Prisma.OrderWhereInput = {
     AND: [
       orderScope(user),
+      // Archivierte Aufträge stehen nicht in der Liste (Einstellungen → Daten → Archiv); nichts ist gelöscht.
+      { archivedAt: null },
       status === "alle" ? {} : status && status in ORDER_STATUS ? { status: status as keyof typeof ORDER_STATUS as Prisma.OrderWhereInput["status"] } : { status: { in: [...OPEN] } },
       kind && kind in ORDER_KIND ? { kind: kind as Prisma.OrderWhereInput["kind"] } : {},
       lead === "ich" ? { OR: [{ leadUserId: user.id }, { members: { some: { userId: user.id } } }] } : lead ? { leadUserId: lead } : {},
