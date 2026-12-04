@@ -50,6 +50,10 @@ Vorbild für Liste, Akte mit Reitern, Aktionen und Dialoge: `src/app/(intern)/au
    konkreten Datensatz (`assertOrderAccess`), bevor sie etwas ändert. IDs aus dem Browser sind
    nie ein Zugriffsnachweis. Das gilt auch für Suche, Export, Dateien, Berichte und PDFs.
    Interne Finanzzahlen (Preise, Kosten, Marge) nur mit `finance.view` bzw. `finance.margins`.
+   Achtung Prisma: Ein leerer Filter innerhalb von `OR` zählt als „trifft nie zu“. Die Filter
+   liefern für vollen Zugriff `{}` – in `OR` deshalb `{ order: { is: orderScope(user) } }` bzw.
+   `{ company: { is: companyScope(user) } }` schreiben. Unter Seiten mit Zugriffsprüfung keine
+   `loading.tsx` anlegen: Sie macht aus `forbidden()`/`notFound()` eine Antwort mit Status 200.
 2. **Fachlogik gehört nach `src/server`.** Aktionen prüfen Eingabe und Rechte und rufen dann
    eine Fachfunktion. Regeln (Automationen) und Schaltflächen rufen dieselbe Funktion; sie ist
    idempotent (eindeutige Schlüssel in der Datenbank), damit Wiederholungen nichts doppelt anlegen.

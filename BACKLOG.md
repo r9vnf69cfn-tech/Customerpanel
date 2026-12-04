@@ -45,26 +45,28 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Leistungskatalog und Pakete: Preise mit Gültigkeit und Vorschau der Auswirkung, Staffeln, Kundenpreise, Protokoll | ja | `tests/katalog.test.ts`, Abnahme 2 im Browser |
 | Kundenakte: Übersicht, Kontakte mit Befugnissen, Marken, Rechnungsadressen, Zugänge, Wissen, Verlauf; Dublettenprüfung; Einladung ins Portal | ja | `tests/kunden.test.ts`, Durchlauf Desktop/Smartphone |
 | Kundenportal: nächste Handlung zuerst, Auftrag, Briefing mit Zwischenspeichern und Rückfragen am Feld, Material, Zugänge, Konto; Vorschau als Kontakt | ja | `tests/portal.test.ts`, Abnahme 4 auf 390 px |
+| Aufgaben in Liste, Board und Kalender; Abhängigkeiten, Checklisten, Meilensteine; Terminverschiebung als Vorschau mit Auswirkung auf Aufgaben, Meilensteine, Auslastung, Kundentermine und Abrechnung | ja | `tests/aufgaben.test.ts`, `e2e/aufgaben.cjs`, Desktop/Smartphone |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
+| Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
 | Bereichsnavigation Vertrieb, Finanzen, Berichte; Rahmen der Einstellungen | ja | – |
 
 ## In Arbeit
 
-- Etappe 2: Aufgaben in Liste, Board und Kalender mit Terminverschiebung als Vorschau · Material,
-  Briefing, Zugänge, Rückfragen, Dateien, Verlauf · Freigabecenter intern und im Portal · Umfang und
-  Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent · Pipeline, Anfragen,
-  Anfrageformular, Gesprächsleitfäden, Vertriebsauswertung, Angebotsportal
+- Etappe 2: Material, Briefing, Zugänge, Rückfragen, Dateien, Verlauf · Freigabecenter intern und
+  im Portal · Umfang und Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent ·
+  Pipeline, Anfragen, Anfrageformular, Gesprächsleitfäden, Vertriebsauswertung, Angebotsportal
+- Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Google Ads und Werbedaten mit CSV-Import
+- Etappe 4: Ausgaben, Projektertrag, Liquidität, Buchhaltungsexport, Zahlungsimport, Rechnungen
+  im Portal · Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
+  Testpostfach, Protokoll)
 
 ## Offen
 
-- Etappe 3: Google Ads, Meta Ads, CSV-Import · Website, Support, Pflege · Betreuung, Verträge,
-  Zeiten, Timer, Kontingente
+- Etappe 3: Meta Ads · Website, Support, Pflege
 - Etappe 4: Berichte und Agenturauswertung · Regeln, Integrationen, Zeitgeber, eingehende
-  E-Mails, Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Einstellungen (Agentur,
-  Dokumente, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor, Testpostfach, Protokoll, Daten) ·
-  Ausgaben, Liquidität, Buchhaltungsexport, CSV-Import von Zahlungen · Sicherung,
-  Wiederherstellung, Kundenexport, Archivierung, Offboarding
+  E-Mails · Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Daten (Kundenexport,
+  Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
 - Bekannte Lücken im Umgesetzten: Rechnungen im Portal (`/portal/rechnungen`) · Einladung ins
   Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Beträge in
   Verlaufseinträgen der Auftragsakte für Rollen ohne Finanzrecht ausblenden · Reiter Ausgaben,
