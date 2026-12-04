@@ -108,7 +108,25 @@ die Sicherung), Anwendung starten, anmelden, einen Beleg und eine Datei öffnen.
 
 ### Lokal geprüfter Durchlauf
 
-@@DURCHLAUF@@
+Am 04.12.2026 in der Entwicklungsumgebung (PostgreSQL 16, Demodaten) vollständig durchgespielt:
+
+1. `scripts/backup.sh` gegen die Entwicklungsdatenbank einer Instanz und ihren Dateispeicher:
+   Archiv mit 2,7 MB, Verzeichnis mit 107 Tabellen und 42 Dateien.
+2. `scripts/restore.sh` in eine neue Datenbank `shield_restore_w5` (vom Skript angelegt) und einen
+   leeren Ordner: 107 Tabellen verglichen, keine Abweichung (u. a. 5 Kunden, 3 Aufträge, 8 Belege,
+   6 Zahlungen, 78 Aufgaben, 82 Protokolleinträge, 12 Konten); 42 verzeichnete Dateien geprüft,
+   0 fehlen, 0 mit falscher Prüfsumme.
+3. Gegenprobe: Ein zweiter Aufruf mit derselben Datenbank und ein Aufruf mit dem schon gefüllten
+   Ordner wurden beide abgelehnt (Rückgabewert 2), ohne etwas zu ändern.
+4. Anwendung gegen die wiederhergestellte Datenbank und den wiederhergestellten Ordner gestartet,
+   als Inhaberin angemeldet: Auftragsliste öffnet sich, die Seite „Sicherung“ zeigt dieselben
+   Zahlen wie das Verzeichnis, das PDF der Rechnung RE-2026-0001 wird über `/api/dateien/…`
+   ausgeliefert und hat die in der Datenbank verzeichnete Prüfsumme.
+
+Nicht geprüft: Wiederherstellung auf einem anderen Rechner oder einer anderen
+PostgreSQL-Hauptversion, sehr große Dateispeicher, verschlüsselte Ablage der Archive, und ob nach
+der Wiederherstellung hinterlegte Zugangsdaten (SMTP, Werbekonten) mit demselben `APP_SECRET`
+lesbar sind – in den Demodaten sind keine hinterlegt.
 
 Die Wiederherstellung sollte auf der eigenen Installation mindestens einmal im Quartal geübt werden.
 

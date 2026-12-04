@@ -170,7 +170,7 @@ describe("Zeitgeber", () => {
     const [a, b] = await Promise.all([runTick(now), runTick(now)]);
     expect([a.ran, b.ran].filter(Boolean)).toHaveLength(1);
     const ran = a.ran ? a : b;
-    expect(ran.steps.map((s) => s.key)).toEqual(["rules", "monthly", "billables", "reminders", "mail", "ads"]);
+    expect(ran.steps.map((s) => s.key)).toEqual(["rules", "monthly", "billables", "reminders", "approvals", "creatives", "mail", "ads"]);
     expect(ran.steps.every((s) => s.ok)).toBe(true);
     expect(ran.steps.find((s) => s.key === "mail")?.detail).toMatch(/Testbetrieb/);
     expect(ran.steps.find((s) => s.key === "ads")?.detail).toMatch(/Keine Kontoverbindung eingerichtet/);

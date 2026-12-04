@@ -176,6 +176,7 @@ export default async function PortalOrderPage({ params, searchParams }: { params
                   <li key={item.id} className="border-b border-line py-3">
                     <p className="font-semibold text-ink [overflow-wrap:anywhere]">{item.title}</p>
                     {item.description && <p className="prose-plain mt-0.5 text-base text-ink-soft">{item.description}</p>}
+                    {item.intro && <p className="prose-plain mt-1 text-base text-ink-soft">{item.intro}</p>}
                     {terms.length > 0 && <p className="mt-1 text-sm text-ink-mute">{terms.join(" · ")}</p>}
                     {item.deliverables.length > 0 && (
                       <ul aria-label={`Ergebnisse: ${item.title}`} className="mt-2 space-y-1">

@@ -1,15 +1,18 @@
 import "server-only";
 import { randomUUID } from "node:crypto";
-import { today } from "@/lib/dates";
+import { daysBetween, isWeekend, toDay, today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { loadAgency } from "@/lib/settings";
 import { ruleDefinition, ruleSteps, runScheduledTriggers } from "@/server/automation";
 import { dueReminders, refreshDueBillables } from "@/server/billing";
+import { remindApproval } from "@/server/approvals";
 import { closeEndedPeriods, runMonthly } from "@/server/contracts";
 import { creativeSupplyAlerts } from "@/server/creatives";
 import { INTEGRATION_KEYS, redact, syncDueAdsAccounts, type AdsClient, type AdsKey, type SchedulerStep } from "@/server/integrations";
 import { deliverPending } from "@/server/mail";
 import { notifyMany } from "@/server/notify";
+import { parseTemplate } from "@/server/template-types";
+import { ActionError } from "@/lib/action";
 import type { Prisma } from "@/generated/prisma/client";
 
 // Zeitgeber.
@@ -115,6 +118,29 @@ export async function runTick(now: Date = new Date(), opts: TickOptions = {}): P
       await notifyMany(users.map((u) => u.id), { type: "SYSTEM", title: `${plural(due.length, "Zahlungserinnerung", "Zahlungserinnerungen")} fällig`, body: due.slice(0, 3).map((d) => `${d.number} (${d.company})`).join(", "), link: "/finanzen/mahnungen", groupKey: `reminders-due:${key}` });
       reminderNoticeDay = key;
       return `${plural(due.length, "Zahlungserinnerung", "Zahlungserinnerungen")} fällig – Buchhaltung informiert. Versendet wird von Hand unter Finanzen → Mahnungen.`;
+    });
+
+    await run("approvals", "Erinnerung an offene Freigaben", async () => {
+      // Die Frist steht in der Vorlage der Leistung („Erinnerung an offene Freigaben nach … Tagen“).
+      if ((agency.quietHours.weekends && isWeekend(day)) || (agency.quietHours.holidays && (await db.holiday.count({ where: { date: day } })) > 0)) return "Wochenende oder Feiertag: Es wird nicht erinnert.";
+      const open = await db.approvalRequest.findMany({
+        where: { status: "OPEN", requestedAt: { not: null }, order: { status: { in: ["PREPARING", "ACTIVE"] } } },
+        select: { id: true, requestedAt: true, lastRemindedAt: true, items: { select: { proofVersion: { select: { proof: { select: { orderItem: { select: { templateVersion: { select: { definition: true } } } } } } } } } } },
+      });
+      let sent = 0;
+      for (const request of open) {
+        const limits = request.items.flatMap((i) => { const v = i.proofVersion.proof.orderItem?.templateVersion; return v ? [parseTemplate(v.definition).approval.reminderDays] : []; }).filter((n) => Number.isInteger(n) && n > 0);
+        if (limits.length === 0) continue;
+        const since = toDay(request.lastRemindedAt ?? request.requestedAt!);
+        if (daysBetween(since, day) < Math.min(...limits)) continue;
+        try {
+          await remindApproval(request.id, { userId: null, label: "Zeitgeber" });
+          sent += 1;
+        } catch (error) {
+          if (!(error instanceof ActionError)) throw error;
+        }
+      }
+      return sent ? `An ${plural(sent, "offene Freigabe", "offene Freigaben")} erinnert.` : "Keine Freigabe ist zur Erinnerung fällig.";
     });
 
     await run("creatives", "Motivbestand und Nutzungsrechte", async () => {

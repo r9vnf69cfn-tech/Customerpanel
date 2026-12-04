@@ -7,6 +7,7 @@ import { portalOrderScope, requirePortalViewer, type PortalRights, type PortalVi
 import { clock, formatDay, today, toDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { portalPoints, portalQueryHref, portalQueryScope } from "@/server/portal";
+import { parseTemplate } from "@/server/template-types";
 
 // Abfragen des Kundenportals. Jede Abfrage geht vom Betrachter aus und trägt
 // `portalOrderScope(viewer)` – eine Auftrags-ID aus der Adresse allein öffnet nichts.
@@ -208,7 +209,7 @@ export async function publishedFiles(order: PortalOrder) {
 
 /** Was vereinbart ist: Leistungen mit ihren Ergebnissen – ohne Preise. */
 export async function agreedScope(order: PortalOrder) {
-  return db.orderItem.findMany({
+  const rows = await db.orderItem.findMany({
     where: { orderId: order.id, order: portalOrderScope(order.viewer), status: { not: "CANCELLED" } },
     orderBy: { sortOrder: "asc" },
     select: {
@@ -226,8 +227,22 @@ export async function agreedScope(order: PortalOrder) {
       startDate: true,
       sourceChangeRequestId: true,
       deliverables: { orderBy: { sortOrder: "asc" }, select: { id: true, title: true, status: true, dueDate: true } },
+      templateVersion: { select: { definition: true } },
     },
   });
+  // Aus der Vorlage geht nur die für Kunden geschriebene Einleitung ins Portal.
+  return rows.map(({ templateVersion, ...item }) => ({ ...item, intro: templateVersion ? parseTemplate(templateVersion.definition).portalIntro.trim() : "" }));
+}
+
+/** Hinweise der Vorlagen zur Freigabe – für eine Freigabe, deren Zugriff bereits geprüft ist. */
+export async function approvalNotes(requestId: string): Promise<string[]> {
+  const viewer = await requirePortalViewer();
+  const items = await db.approvalItem.findMany({
+    where: { approvalRequestId: requestId, approvalRequest: { order: portalOrderScope(viewer) } },
+    select: { proofVersion: { select: { proof: { select: { orderItem: { select: { templateVersion: { select: { definition: true } } } } } } } } },
+  });
+  const notes = items.map((i) => { const v = i.proofVersion?.proof.orderItem?.templateVersion; return v ? parseTemplate(v.definition).approval.note.trim() : ""; });
+  return [...new Set(notes.filter(Boolean))];
 }
 
 /** Erreichte Meilensteine, die der Kunde sehen darf – der jüngste zuerst. */

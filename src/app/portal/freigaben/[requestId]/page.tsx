@@ -5,6 +5,7 @@ import { EmptyState, State } from "@/components/ui/page";
 import { daysBetween, formatDay, formatDayWeekday, formatInstant, relativeDay, today, toDay } from "@/lib/dates";
 import { DECISION } from "@/lib/labels";
 import { param, type RawParams } from "@/lib/params";
+import { approvalNotes } from "../../data";
 import { loadPortalApproval, type PortalDecision, type PortalItem } from "../data";
 import { ApprovalReview, type ReviewItemView } from "./review";
 
@@ -57,6 +58,7 @@ export default async function PortalApprovalPage({ params, searchParams }: { par
   // Prüft den Betrachter und ob die Freigabe zu einem seiner Aufträge gehört; sonst „nicht gefunden“.
   const withVersion = Number(param(query, "mit"));
   const { viewer, request, order, items, compare, rounds, approvers } = await loadPortalApproval(requestId, param(query, "vergleich") ?? null, Number.isInteger(withVersion) && withVersion > 0 ? withVersion : null);
+  const notes = await approvalNotes(request.id);
   const now = today();
   const base = `/portal/freigaben/${request.id}`;
 
@@ -147,6 +149,9 @@ export default async function PortalApprovalPage({ params, searchParams }: { par
           )}
           {!open && request.completedAt && <span className="num text-ink-mute">{formatInstant(request.completedAt)}</span>}
         </p>
+        {open && notes.map((note) => (
+          <p key={note} className="mt-3 whitespace-pre-line text-base text-ink-soft [overflow-wrap:anywhere]">{note}</p>
+        ))}
         {request.message && (
           <div className="mt-4 border-l-2 border-line-strong pl-3">
             <p className="whitespace-pre-line text-md text-ink [overflow-wrap:anywhere]">{request.message}</p>

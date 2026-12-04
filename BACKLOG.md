@@ -62,23 +62,25 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Berichte: Kundenberichte aus Projektdaten mit Quelle, Zeitraum und Datenstand, Ereignisse, bewusste Veröffentlichung mit festgehaltenem Stand, Portal und PDF; Wochen- und Monatsupdates; Agenturauswertung mit Sprung in die Vorgänge | ja | `tests/berichte.test.ts`, `e2e/berichte.cjs` |
 | Regeln und Integrationen: Regeln ändern, am Auftrag testen (ohne Wirkung), pausieren, Protokoll mit Wiederholung; Zeitgeber mit Sperre (`POST /api/cron/tick`); E-Mail-Versand mit Verbindungsprüfung und ehrlichem Stand; eingehende E-Mails (`POST /api/inbound/email`) mit Zuordnung; Werbekonten-Abruf nur mit Zugangsdaten | ja | `tests/regeln.test.ts`, `tests/eingang-email.test.ts`, `e2e/regeln.cjs` |
 | Vorlagen: Entwurf → Test → Veröffentlichung mit Vergleich und Fassungsliste; laufende Aufträge behalten ihre Fassung, gezielte Übernahme mit Vorschau; Verbesserungsvorschläge aus abgeschlossenen Aufträgen; E-Mail-Vorlagen mit Platzhalterprüfung und Test-E-Mail | ja | `tests/vorlagen.test.ts` (Abnahme 14), `e2e/vorlagen.cjs` |
+| Assistent: Versprochenes mit Quelle je Zeile, Gesprächsvorbereitung, Startprüfung, Notizen → Aufgabe oder Nachtragsentwurf (ohne Preis), Abschluss und Vorlagenhinweise – mit denselben Rechten wie die Oberfläche; KI-Zusammenfassung nur mit eingerichtetem Schlüssel, sonst „Nicht eingerichtet“ | ja | `tests/assistent.test.ts`, `e2e/assistent.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
 | Bereichsnavigation Vertrieb, Finanzen, Berichte; Rahmen der Einstellungen | ja | – |
+| Daten und Aufbewahrung: Kundenexport (ZIP mit CSV/JSON/Dateien, nur für die exportierende Person), Archiv für Aufträge und Kunden, Aufbewahrungsfristen mit Vorschau und bestätigtem Lauf, Offboarding von Kunden und Mitarbeitenden; Sicherung und Wiederherstellung per Skript; Verweisprüfung; Start- und Betriebsanleitung | ja | `tests/daten.test.ts`, `e2e/daten.cjs`, `scripts/check-links.cjs`, Wiederherstellung lokal durchgespielt (`docs/betrieb.md`) |
 
 ## In Arbeit
 
 
 ## Offen
 
-- Etappe 4: Assistent · Daten (Kundenexport,
+- Etappe 4: Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
 - Bekannte Lücken im Umgesetzten: Einladung ins
   Portal direkt beim Angebotsversand · Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
 - Nicht gegen echte Dienste geprüft (brauchen Zugangsdaten): Abruf bei Google Ads und Meta
-  (API-Version angenommen), SMTP-Versand im Echtbetrieb, Postfach-Webhook. GA4, Search Console
+  (API-Version angenommen), SMTP-Versand im Echtbetrieb, Postfach-Webhook, KI-Zusammenfassung des Assistenten. GA4, Search Console
   und Kalender sind nicht angebunden und werden so angezeigt.
 - Abschluss: Browserdurchlauf der fünf Kernansichten ·
   Start- und Betriebsanleitung · Produktionsbuild
