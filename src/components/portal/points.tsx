@@ -12,6 +12,10 @@ const KIND_ICON: Record<PortalPointKind, IconName> = {
   CHANGE: "plus",
   QUOTE: "file",
   INVOICE: "receipt",
+  CONTENT: "edit",
+  SUPPORT: "wrench",
+  BUDGET: "timer",
+  PRICE: "euro",
 };
 
 export interface Timing {

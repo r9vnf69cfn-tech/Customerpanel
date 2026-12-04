@@ -2,7 +2,7 @@ import "server-only";
 import type { Prisma } from "@/generated/prisma/client";
 import { portalOrderScope, portalQuoteScope, type PortalRights, type PortalViewer } from "@/lib/access";
 import { audit, changedFields } from "@/lib/audit";
-import { isoDay, parseDay } from "@/lib/dates";
+import { formatDay, isoDay, parseDay } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { ActionError } from "@/lib/errors";
 import { formatMoney, lineNet } from "@/lib/money";
@@ -82,7 +82,7 @@ async function requireAccess(viewer: PortalViewer, orderId: string): Promise<Por
 
 // ── Offene Punkte ──────────────────────────────────────────────────────────
 
-export type PortalPointKind = "BRIEFING" | "MATERIAL" | "ACCESS" | "QUERY" | "APPROVAL" | "CHANGE" | "QUOTE" | "INVOICE";
+export type PortalPointKind = "BRIEFING" | "MATERIAL" | "ACCESS" | "QUERY" | "APPROVAL" | "CHANGE" | "QUOTE" | "INVOICE" | "CONTENT" | "SUPPORT" | "BUDGET" | "PRICE";
 
 export interface PortalPoint {
   key: string;
@@ -432,6 +432,104 @@ export async function portalPoints(viewer: PortalViewer, opts: { orderId?: strin
         waitingFor: null,
       },
       true,
+    );
+  }
+
+  // Inhalte je Unterseite, Rückfragen im Support, Zusatzbudget und Preisänderungen der Betreuung.
+  const { extraBudgetRequests } = await import("@/server/contracts");
+  const { portalTicketScope } = await import("@/server/support");
+  const [sitePages, tickets, priceChanges, extra] = await Promise.all([
+    db.sitePage.findMany({
+      where: { orderItem: { orderId: { in: orderIds }, domain: "WEBSITE", status: { not: "CANCELLED" } }, acceptanceStatus: { not: "DROPPED" }, contentStatus: { in: ["REQUESTED", "PARTIAL", "REVISION"] } },
+      select: { contentStatus: true, createdAt: true, orderItem: { select: { orderId: true } } },
+    }),
+    db.ticket.findMany({ where: { ...portalTicketScope(viewer), status: "WAITING_CUSTOMER", ...(opts.orderId ? { orderId: opts.orderId } : {}) }, select: { id: true, number: true, title: true, orderId: true, updatedAt: true } }),
+    db.contractPriceChange.findMany({ where: { status: "PROPOSED", contract: { orderId: { in: orderIds }, status: { not: "DRAFT" } } }, select: { id: true, effectiveFrom: true, createdAt: true, contract: { select: { orderId: true, title: true } } } }),
+    Promise.all(orderIds.map((orderId) => extraBudgetRequests(db, { orderId }))),
+  ]);
+
+  for (const orderId of orderIds) {
+    const pages = sitePages.filter((p) => p.orderItem.orderId === orderId);
+    if (pages.length === 0) continue;
+    const revise = pages.filter((p) => p.contentStatus === "REVISION").length;
+    const own = mayDeliver.has(orderId);
+    add(
+      {
+        kind: "CONTENT",
+        targetId: orderId,
+        orderId,
+        title: `Inhalte für ${pages.length} ${plural(pages.length, "Unterseite", "Unterseiten")} liefern`,
+        detail: revise ? `${revise} ${plural(revise, "Unterseite hat", "Unterseiten haben")} eine Rückmeldung von uns.` : null,
+        action: "Inhalte öffnen",
+        href: own ? `/portal/auftraege/${orderId}/inhalte` : null,
+        dueDate: null,
+        since: pages.reduce<Date | null>((min, p) => earlier(min, p.createdAt), null),
+        after: "Wir prüfen die Inhalte und bauen sie in die Seite ein.",
+        waitingFor: holders(orderId, "canProvideMaterial"),
+      },
+      own,
+    );
+  }
+
+  for (const t of tickets) {
+    add(
+      {
+        kind: "SUPPORT",
+        targetId: t.id,
+        orderId: t.orderId && titles.has(t.orderId) ? t.orderId : null,
+        title: `Rückfrage zu Ihrem Anliegen beantworten: ${t.title}`,
+        detail: t.number,
+        action: "Anliegen öffnen",
+        href: `/portal/support/${t.id}`,
+        dueDate: null,
+        since: t.updatedAt,
+        after: "Mit Ihrer Antwort arbeiten wir an dem Anliegen weiter.",
+        waitingFor: null,
+      },
+      true,
+    );
+  }
+
+  for (const r of extra.flat()) {
+    if (r.status !== "OPEN" || !r.orderId) continue;
+    const own = mayBudget.has(r.orderId);
+    add(
+      {
+        kind: "BUDGET",
+        targetId: r.id,
+        orderId: r.orderId,
+        title: "Über zusätzliche Stunden entscheiden",
+        detail: r.reason || null,
+        action: "Anfrage ansehen",
+        href: own ? `/portal/auftraege/${r.orderId}/betreuung#anfrage-${r.id}` : null,
+        dueDate: null,
+        since: r.requestedAt,
+        after: "Erst mit Ihrer Zustimmung leisten und berechnen wir die zusätzlichen Stunden.",
+        waitingFor: holders(r.orderId, "canApproveBudget"),
+      },
+      own,
+    );
+  }
+
+  for (const c of priceChanges) {
+    const orderId = c.contract.orderId;
+    if (!orderId) continue;
+    const own = mayBudget.has(orderId);
+    add(
+      {
+        kind: "PRICE",
+        targetId: c.id,
+        orderId,
+        title: `Preisänderung prüfen: ${c.contract.title}`,
+        detail: `Gilt ab ${formatDay(c.effectiveFrom)}.`,
+        action: "Preisänderung ansehen",
+        href: own ? `/portal/auftraege/${orderId}/betreuung#preis-${c.id}` : null,
+        dueDate: c.effectiveFrom,
+        since: c.createdAt,
+        after: "Der neue Preis gilt erst, wenn Sie ihn bestätigt haben.",
+        waitingFor: holders(orderId, "canApproveBudget"),
+      },
+      own,
     );
   }
 
