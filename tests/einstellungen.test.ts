@@ -336,14 +336,14 @@ describe("Testpostfach und Feiertage", () => {
     const staffScope = await outboxScope(await sessionUser("staff"));
     expect(await db.outboxMessage.findFirst({ where: { AND: [staffScope, { id: message.id }] } })).toBeNull();
     expect(await outboxScope(await sessionUser("owner"))).toEqual({});
-    expect((await rejected(() => redeliverMessage({ id: message.id }, { ...(await sessionUser("staff")) }))).message).toContain("nicht gefunden");
+    expect((await rejected(async () => redeliverMessage({ id: message.id }, await sessionUser("staff")))).message).toContain("nicht gefunden");
 
     const readiness = await mailReadiness();
     expect(readiness.testMode).toBe(true);
     expect(readiness.missing.length).toBeGreaterThan(0);
     expect(JSON.stringify(readiness)).not.toMatch(/passwor[dt]"\s*:\s*"[^"]/i);
     // Im Testbetrieb wird nichts zugestellt.
-    expect((await rejected(() => redeliverMessage({ id: message.id }, await sessionUser("owner")))).message).toContain("Testbetrieb");
+    expect((await rejected(async () => redeliverMessage({ id: message.id }, await sessionUser("owner")))).message).toContain("Testbetrieb");
 
     // Produktivbetrieb: Es entsteht eine Kopie der E-Mail – keine neue Einladung, kein neues Konto.
     const mode = process.env.APP_MODE;
@@ -358,7 +358,7 @@ describe("Testpostfach und Feiertage", () => {
       expect([copy.status, copy.mode, copy.bodyText, copy.dedupeKey]).toEqual(["QUEUED", "LIVE", message.bodyText, null]);
       expect((await db.outboxMessage.findUniqueOrThrow({ where: { id: message.id } })).status).toBe("TEST_CAPTURED");
       expect(await counts()).toEqual(before);
-      expect((await rejected(() => redeliverMessage({ id: copy.id }, await sessionUser("owner")))).message).toContain("wartet bereits");
+      expect((await rejected(async () => redeliverMessage({ id: copy.id }, await sessionUser("owner")))).message).toContain("wartet bereits");
       expect(await db.auditLog.count({ where: { action: "mail.redelivered" } })).toBe(1);
     } finally {
       await db.outboxMessage.deleteMany({ where: { status: "QUEUED" } });

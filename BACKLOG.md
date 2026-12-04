@@ -54,6 +54,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Umfang und Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent, Auftrag anlegen | ja | `tests/nachtraege.test.ts`, `tests/auftragsassistent.test.ts`, `e2e/nachtraege.cjs` (Abnahme 6) |
 | Vertrieb: Pipeline, Anfragen, öffentliches Anfrageformular, Gesprächsleitfäden, Auswertung, Angebot im Portal | ja | `tests/vertrieb.test.ts`, `e2e/vertrieb.cjs` |
 | Finanzen II: Ausgaben mit Beleg, Projektertrag je Auftrag, Liquiditätsvorschau mit Annahmen, Buchhaltungsexport mit Belegprüfung, Zahlungsimport ohne Doppel, Rechnungen im Portal | ja | `tests/finanzen2.test.ts`, `e2e/finanzen2.cjs`, `docs/buchhaltung.md` |
+| Google Ads: Stand, Kampagnenplan, Textwerkstatt mit Zeichengrenzen, Messung, Budget mit bewusster Bestätigung, Journal, Anfragequalität (auch im Portal); Werbedaten mit prüfbarem CSV-Import ohne Doppel | ja | `tests/google-ads.test.ts`, `tests/werbedaten.test.ts` (Abnahme 12), `e2e/google-ads.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -61,8 +62,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## In Arbeit
 
-- Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Google Ads und Werbedaten mit CSV-Import ·
-  Meta Ads · Website, Support, Pflege
+- Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Meta Ads · Website, Support, Pflege
 - Etappe 4: Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
   Testpostfach, Protokoll)
 
@@ -74,5 +74,5 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 - Bekannte Lücken im Umgesetzten: Einladung ins
   Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
-- Abschluss: Abnahmetests 3, 5, 12, 14 · Browserdurchlauf der fünf Kernansichten ·
+- Abschluss: Abnahmetests 3, 14 · Browserdurchlauf der fünf Kernansichten ·
   Start- und Betriebsanleitung · Produktionsbuild

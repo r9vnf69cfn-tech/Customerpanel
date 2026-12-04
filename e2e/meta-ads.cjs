@@ -141,7 +141,8 @@ async function submitDialog(page, button) {
   await page.waitForTimeout(500);
   await page.locator("li[data-stage='CLIENT_APPROVAL'] li[data-motiv]").first().dragTo(page.locator("li[data-stage='LIVE']"));
   await page.waitForSelector("text=liegt dem Kunden zur Freigabe vor", { timeout: 10000 }).catch(() => {});
-  check(await page.locator("text=liegt dem Kunden zur Freigabe vor").count() >= 1, "Unerlaubter Schritt wird mit Begründung abgelehnt");
+  const refused = (await page.locator("[aria-live]").allInnerTexts()).join(" ");
+  check(refused.includes("liegt dem Kunden zur Freigabe vor"), `Unerlaubter Schritt wird mit Begründung abgelehnt${refused.includes("Freigabe vor") ? "" : ` (Meldung: ${refused.trim().slice(0, 160)})`}`);
 
   // Creator mit Honorar und Nutzungsrechten
   await go(page, `${base}/creator`);
