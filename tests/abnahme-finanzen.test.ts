@@ -231,6 +231,12 @@ describe("Abnahme 10 – wiederholter Monatslauf", () => {
     expect(periods).toHaveLength(1);
     expect(periods[0].priceCents).toBe(65000);
     expect(periods[0].includedMinutes).toBe(300);
+    // Solange die Einrichtung der Kampagnen läuft, gibt es noch nichts laufend zu betreuen.
+    expect(await db.task.count({ where: { contractPeriodId: periods[0].id } })).toBe(0);
+    const { completeMilestone } = await import("@/server/tasks");
+    for (const milestone of await db.milestone.findMany({ where: { orderItemId: contract.orderItemId, status: "PLANNED" } })) await completeMilestone({ milestoneId: milestone.id, force: true }, accounting);
+    // Mit dem Abschluss der Einrichtung entstehen die Aufgaben des Monats – auch parallel nur einmal.
+    await Promise.all([1, 2, 3].map(() => ensurePeriod(contract.id, periodStart)));
     expect(await db.task.count({ where: { contractPeriodId: periods[0].id } })).toBe(4);
     expect(await db.report.count({ where: { orderId: main.orderId } })).toBe(1);
     expect(await db.billableItem.count({ where: { sourceType: "CONTRACT_PERIOD", orderId: main.orderId } })).toBe(1);

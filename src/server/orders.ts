@@ -750,6 +750,7 @@ export async function instantiateItemWork(
   }
   order = await tx.deliverable.count({ where: { orderId } });
   let pageSort = await tx.sitePage.count({ where: { orderItemId } });
+  let creativeSort = await tx.creative.count({ where: { orderItem: { orderId } } });
   for (const d of item.deliverables2) {
     const deliverable = await tx.deliverable.create({
       data: { orderId, orderItemId, key: d.key, title: d.title, kind: d.kind, sortOrder: order++, sourceChangeRequestId: ctx.sourceChangeRequestId ?? null },
@@ -765,6 +766,11 @@ export async function instantiateItemWork(
           sortOrder: pageSort++,
         },
       });
+    }
+    if (d.kind === "CREATIVE") {
+      // Jedes verkaufte Motiv erscheint in der Creative-Pipeline und trägt eine kurze Kennung.
+      creativeSort++;
+      await tx.creative.create({ data: { orderItemId, deliverableId: deliverable.id, code: `M${creativeSort}`, title: d.title, sortOrder: creativeSort } });
     }
   }
   order = 0;
@@ -899,7 +905,7 @@ export async function createOrderFromQuote(versionId: string, actor: { userId: s
           const wonStage = await tx.pipelineStage.findFirst({ where: { kind: "WON" }, orderBy: { sortOrder: "asc" } });
           await tx.lead.updateMany({
             where: { id: version.quote.leadId, status: "OPEN" },
-            data: { status: "WON", closedAt: new Date(), ...(wonStage ? { stageId: wonStage.id } : {}) },
+            data: { status: "WON", closedAt: new Date(), nextStep: null, followUpAt: null, ...(wonStage ? { stageId: wonStage.id } : {}) },
           });
         }
         return { order, created: true };

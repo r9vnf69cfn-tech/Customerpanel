@@ -59,7 +59,7 @@ export const TEMPLATES: { key: string; name: string; domain: ServiceDomain; desc
         },
       ],
       materials: [
-        { key: "logo", factKey: "brand.logo", title: "Logo", description: "Am besten als Vektordatei (SVG, EPS oder PDF).", required: true, milestoneKey: "launch", neededOffsetDays: 5 },
+        { key: "logo", factKey: "brand.logo", title: "Logo", description: "Am besten als Vektordatei (SVG, EPS oder PDF).", required: true, milestoneKey: "launch", neededOffsetDays: 8 },
         { key: "photos", title: "Fotos von Team und Projekten", description: "Mindestens zehn Bilder in hoher Auflösung.", required: true, milestoneKey: "design", neededOffsetDays: 8 },
         { key: "texts", title: "Texte je Unterseite", description: "Stichpunkte genügen – wir formulieren aus.", required: true, milestoneKey: "content", neededOffsetDays: 18 },
         { key: "legal", title: "Angaben für Impressum und Datenschutz", required: true, milestoneKey: "launch", neededOffsetDays: 30 },
@@ -78,7 +78,7 @@ export const TEMPLATES: { key: string; name: string; domain: ServiceDomain; desc
       tasks: [
         { key: "kickoff_call", title: "Kickoff-Termin durchführen", role: "LEAD", offsetDays: 3, estimateMinutes: 90, milestoneKey: "kickoff", customerVisible: true },
         { key: "sitemap", title: "Seitenstruktur festlegen", role: "LEAD", offsetDays: 5, estimateMinutes: 120, needsBriefing: true, dependsOn: ["kickoff_call"] },
-        { key: "design_draft", title: "Design der Startseite entwerfen", role: "UNASSIGNED", offsetDays: 10, estimateMinutes: 480, milestoneKey: "design", dependsOn: ["sitemap"], blockedByMaterial: ["logo"] },
+        { key: "design_draft", title: "Design der Startseite entwerfen", role: "UNASSIGNED", offsetDays: 10, estimateMinutes: 480, milestoneKey: "design", dependsOn: ["sitemap"] },
         { key: "design_approval", title: "Design zur Freigabe vorlegen", role: "LEAD", offsetDays: 13, estimateMinutes: 45, milestoneKey: "design", dependsOn: ["design_draft"], customerVisible: true },
         { key: "content_collect", title: "Inhalte der Unterseiten zusammenstellen", role: "LEAD", offsetDays: 20, estimateMinutes: 240, milestoneKey: "content", blockedByMaterial: ["texts", "photos"] },
         { key: "build_pages", title: "Unterseiten umsetzen", role: "UNASSIGNED", offsetDays: 30, estimateMinutes: 1200, milestoneKey: "build", dependsOn: ["design_approval", "content_collect"] },

@@ -96,7 +96,7 @@ export const ACCESS_KIND: Record<string, string> = {
 export const ACCESS_STATUS: LabelMap = {
   NOT_REQUESTED: { label: "Noch nicht angefragt", tone: "open" },
   REQUESTED: { label: "Angefragt", tone: "warn" },
-  INVITED: { label: "Einladung offen", tone: "warn" },
+  INVITED: { label: "Einladung erhalten", tone: "warn" },
   ACTIVE: { label: "Zugriff besteht", tone: "ok" },
   PROBLEM: { label: "Zugriff gestört", tone: "bad" },
   REVOKED: { label: "Entzogen", tone: "neutral" },
@@ -156,6 +156,20 @@ export const DECISION: LabelMap = {
   APPROVED: { label: "Freigegeben", tone: "ok" },
   CHANGES_REQUESTED: { label: "Änderung verlangt", tone: "bad" },
 };
+
+/** Stationen eines Anzeigenmotivs – von der Idee bis zur Auswertung. */
+export const CREATIVE_STAGE: LabelMap = {
+  IDEA: { label: "Idee", tone: "open" },
+  BRIEFING: { label: "Briefing", tone: "open" },
+  PRODUCTION: { label: "Produktion", tone: "info" },
+  INTERNAL_REVIEW: { label: "Interne Prüfung", tone: "info" },
+  CLIENT_APPROVAL: { label: "Beim Kunden", tone: "warn" },
+  EDIT: { label: "Überarbeitung", tone: "warn" },
+  APPROVED: { label: "Freigegeben", tone: "ok" },
+  LIVE: { label: "Läuft", tone: "ok" },
+  EVALUATION: { label: "Auswertung", tone: "neutral" },
+};
+export const CREATIVE_STAGES = Object.keys(CREATIVE_STAGE);
 
 export const PROOF_STATUS: LabelMap = {
   DRAFT: { label: "Intern", tone: "open" },

@@ -114,6 +114,15 @@ export async function addProofVersion(input: { proofId: string; fileId?: string 
     });
     await tx.proof.update({ where: { id: proof.id }, data: { status: "DRAFT" } });
     if (proof.deliverableId) await tx.deliverable.updateMany({ where: { id: proof.deliverableId, status: { in: ["PLANNED", "CHANGES_REQUESTED", "APPROVED"] } }, data: { status: "IN_PROGRESS", approvedAt: null } });
+    if (proof.creativeId) await tx.creative.updateMany({ where: { id: proof.creativeId, stage: { in: ["IDEA", "BRIEFING", "PRODUCTION", "EDIT"] } }, data: { stage: "INTERNAL_REVIEW" } });
+    // Mit der neuen Version sind die Aufgaben „Änderungen einarbeiten“ zu früheren Versionen erledigt.
+    const reworked = await tx.approvalItem.findMany({ where: { proofVersion: { proofId: proof.id }, decision: "CHANGES_REQUESTED" }, select: { id: true } });
+    if (reworked.length) {
+      await tx.task.updateMany({
+        where: { sourceType: "APPROVAL_ITEM", sourceId: { in: reworked.map((i) => i.id) }, status: { in: ["TODO", "DOING", "REVIEW"] } },
+        data: { status: "DONE", completedAt: new Date(), completedById: actor.userId },
+      });
+    }
     return version;
   });
 }
@@ -141,10 +150,19 @@ export async function requestApproval(
     }
     const contacts = await approvers(tx, input.orderId);
     if (contacts.length === 0) throw new ActionError("Für diesen Auftrag darf noch kein Kontakt freigeben. Bitte legen Sie in der Auftragsakte fest, wer Freigaben erteilt.");
+    // Kommt ein Entwurf nach einem Änderungswunsch erneut zur Freigabe, wartet weiterhin dasselbe
+    // darauf: Aufgaben und Meilenstein der früheren Freigabe gehen auf die neue über.
+    const earlier = await tx.approvalItem.findMany({ where: { decision: "CHANGES_REQUESTED", proofVersion: { proofId: { in: versions.map((v) => v.proofId) } } }, select: { approvalRequestId: true } });
+    const inherited = earlier.length
+      ? await tx.blocker.findMany({ where: { approvalRequestId: { in: [...new Set(earlier.map((e) => e.approvalRequestId))] } }, include: { task: { select: { status: true } }, milestone: { select: { status: true } } } })
+      : [];
+    const blockedTaskIds = new Set<string>(input.blocksTaskIds ?? []);
+    for (const b of inherited) if (b.taskId && b.task && b.task.status !== "DONE" && b.task.status !== "CANCELLED") blockedTaskIds.add(b.taskId);
+    const milestoneId = input.milestoneId ?? inherited.find((b) => b.milestoneId && b.milestone?.status === "PLANNED")?.milestoneId ?? null;
     const created = await tx.approvalRequest.create({
       data: {
         orderId: input.orderId,
-        milestoneId: input.milestoneId ?? null,
+        milestoneId,
         title: input.title,
         message: input.message ?? "",
         status: "OPEN",
@@ -161,8 +179,10 @@ export async function requestApproval(
     // Offene Korrekturschleifen der betroffenen Leistungen sind mit der neuen Vorlage abgeschlossen.
     const itemIds = [...new Set(versions.map((v) => v.proof.orderItemId).filter((id): id is string => !!id))];
     if (itemIds.length) await tx.revisionRound.updateMany({ where: { orderItemId: { in: itemIds }, closedAt: null }, data: { closedAt: new Date() } });
-    for (const taskId of input.blocksTaskIds ?? []) await tx.blocker.create({ data: { orderId: input.orderId, taskId, approvalRequestId: created.id } });
-    if (input.milestoneId) await tx.blocker.create({ data: { orderId: input.orderId, milestoneId: input.milestoneId, approvalRequestId: created.id } });
+    for (const taskId of blockedTaskIds) await tx.blocker.create({ data: { orderId: input.orderId, taskId, approvalRequestId: created.id } });
+    if (milestoneId) await tx.blocker.create({ data: { orderId: input.orderId, milestoneId, approvalRequestId: created.id } });
+    const creativeIds = versions.map((v) => v.proof.creativeId).filter((id): id is string => !!id);
+    if (creativeIds.length) await tx.creative.updateMany({ where: { id: { in: creativeIds } }, data: { stage: "CLIENT_APPROVAL" } });
     await logActivity({ type: "STATUS", title: `Zur Freigabe vorgelegt: ${input.title}`, body: versions.map((v) => `${v.proof.title} (Version ${v.versionNo})`).join(", "), orderId: input.orderId, authorUserId: actor.userId, authorLabel: actor.label, clientVisible: true, linkUrl: `/auftraege/${input.orderId}/freigaben/${created.id}`, linkLabel: "Freigabe öffnen" }, tx);
     return { created, contacts, count: versions.length };
   });
@@ -241,7 +261,7 @@ export async function decideItems(input: { decisions: DecisionInput[]; method?: 
       await tx.proof.update({ where: { id: proof.id }, data: { status: approved ? "APPROVED" : "CHANGES_REQUESTED" } });
       if (proof.deliverableId) await tx.deliverable.update({ where: { id: proof.deliverableId }, data: { status: approved ? "APPROVED" : "CHANGES_REQUESTED", approvedAt: approved ? new Date() : null } });
       if (proof.sitePageId) await tx.sitePage.update({ where: { id: proof.sitePageId }, data: { designStatus: approved ? "APPROVED" : "CHANGES_REQUESTED" } });
-      if (proof.creativeId) await tx.creative.updateMany({ where: { id: proof.creativeId, stage: "CLIENT_APPROVAL" }, data: approved ? { stage: "EVALUATION" } : { stage: "EDIT" } });
+      if (proof.creativeId) await tx.creative.updateMany({ where: { id: proof.creativeId, stage: "CLIENT_APPROVAL" }, data: approved ? { stage: "APPROVED" } : { stage: "EDIT" } });
       if (proof.adCopyId) await tx.adCopy.update({ where: { id: proof.adCopyId }, data: { status: approved ? "APPROVED" : "CHANGES_REQUESTED" } });
       if (!approved) {
         // Änderungswunsch als Kommentar an genau dieser Version festhalten und der laufenden Korrekturschleife zuordnen

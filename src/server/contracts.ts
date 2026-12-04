@@ -1,6 +1,6 @@
 import "server-only";
 import { audit } from "@/lib/audit";
-import { addDays, addMonths, endOfMonth, formatDay, formatMonth, isoDay, startOfMonth, today } from "@/lib/dates";
+import { addDays, addMonths, endOfMonth, formatDay, formatMonth, isWeekend, isoDay, startOfMonth, today } from "@/lib/dates";
 import { db, type Db, type Tx } from "@/lib/db";
 import { ActionError } from "@/lib/errors";
 import { formatDuration, formatMoney } from "@/lib/money";
@@ -153,9 +153,14 @@ export async function periodUsage(client: Db, periodId: string, now: Date): Prom
   const availableMinutes = period.includedMinutes === null ? null : period.includedMinutes + period.carriedOverMinutes + period.extraApprovedMinutes;
   const totalDays = Math.round((period.periodEnd.getTime() - period.periodStart.getTime()) / 86400000) + 1;
   const elapsedDays = Math.min(totalDays, Math.max(0, Math.round((now.getTime() - period.periodStart.getTime()) / 86400000) + 1));
-  const forecastMinutes = elapsedDays >= 3 && elapsedDays < totalDays ? Math.round((usedMinutes * totalDays) / elapsedDays) : elapsedDays >= totalDays ? usedMinutes : null;
-  const openTaskMinutes = period.tasks.filter((t) => t.status !== "DONE" && t.status !== "CANCELLED").reduce((acc, t) => acc + (t.estimateMinutes ?? 0), 0);
-  const projected = Math.max(forecastMinutes ?? 0, usedMinutes + openTaskMinutes);
+  // Offene Aufgaben zählen mit dem Rest ihrer Schätzung: Was auf eine Aufgabe schon gebucht ist, steckt bereits im Verbrauch.
+  const bookedOn = (taskId: string) => period.timeEntries.filter((e) => e.taskId === taskId && e.kind === "BILLABLE").reduce((acc, e) => acc + e.minutes, 0);
+  const openTaskMinutes = period.tasks.filter((t) => t.status !== "DONE" && t.status !== "CANCELLED").reduce((acc, t) => acc + Math.max(0, (t.estimateMinutes ?? 0) - bookedOn(t.id)), 0);
+  // Erwarteter Stand zum Monatsende: Verbrauch plus geplante, noch offene Aufgaben. Eine lineare
+  // Fortschreibung des bisherigen Verbrauchs zählt erst ab der Monatsmitte – vorher würde ein
+  // einzelner Eintrag am Monatsanfang den ganzen Monat hochrechnen.
+  const linear = elapsedDays * 2 >= totalDays && elapsedDays < totalDays ? Math.round((usedMinutes * totalDays) / elapsedDays) : 0;
+  const forecastMinutes = elapsedDays >= totalDays ? usedMinutes : Math.max(usedMinutes + openTaskMinutes, linear);
   return {
     includedMinutes: period.includedMinutes,
     carriedOverMinutes: period.carriedOverMinutes,
@@ -168,7 +173,7 @@ export async function periodUsage(client: Db, periodId: string, now: Date): Prom
     forecastMinutes,
     usedPct: availableMinutes ? Math.round((usedMinutes * 100) / availableMinutes) : null,
     openTaskMinutes,
-    overrunExpected: availableMinutes !== null && projected > availableMinutes,
+    overrunExpected: availableMinutes !== null && forecastMinutes > availableMinutes,
   };
 }
 
@@ -251,26 +256,47 @@ export async function ensurePeriod(contractId: string, periodStartInput: Date, c
     await client.contractPeriod.updateMany({ where: { id: period.id, billableItemId: null }, data: { billableItemId: billable.id } });
   }
 
-  // Wiederkehrende Aufgaben aus der Vorlagenfassung des Auftrags
+  // Wiederkehrende Aufgaben aus der Vorlagenfassung des Auftrags. Solange die Einrichtung der
+  // Leistung läuft (offene Meilensteine aus der Vorlage), gibt es noch nichts zu betreuen: Die
+  // Aufgaben entstehen mit dem Abschluss der Einrichtung – und dann nur die, deren Termin noch
+  // nicht verstrichen ist.
   const definition = parseTemplate(contract.orderItem?.templateVersion?.definition);
   if (definition.recurringTasks.length) {
-    await client.task.createMany({
-      skipDuplicates: true,
-      data: definition.recurringTasks.map((t, index) => ({
-        orderId: contract.orderId,
-        orderItemId: contract.orderItemId,
-        contractPeriodId: period.id,
-        templateKey: t.key,
-        title: `${t.title} – ${formatMonth(periodStart)}`,
-        assigneeId: contract.responsibleUserId,
-        dueDate: addDays(periodStart, Math.min(Math.max(t.dayOfPeriod, 1), 28) - 1),
-        estimateMinutes: t.estimateMinutes ?? null,
-        checklist: (t.checklist ?? []).map((text, i) => ({ id: `c${i + 1}`, text, done: false })) as unknown as Prisma.InputJsonValue,
-        sourceType: "CONTRACT_PERIOD",
-        sourceId: period.id,
-        sortOrder: index,
-      })),
-    });
+    const setup = contract.orderItemId ? await client.milestone.findMany({ where: { orderItemId: contract.orderItemId, key: { not: null }, status: { not: "CANCELLED" } }, select: { status: true, doneAt: true } }) : [];
+    if (setup.every((m) => m.status === "DONE")) {
+      const agency = await loadAgency();
+      const liveSince = setup.reduce<Date | null>((max, m) => (m.doneAt && (!max || m.doneAt > max) ? m.doneAt : max), null);
+      const liveDay = liveSince ? today(agency.timezone, liveSince) : null;
+      const holidays = new Set((await client.holiday.findMany({ where: { date: { gte: periodStart, lte: periodEnd } }, select: { date: true } })).map((h) => isoDay(h.date)));
+      const free = (d: Date) => isWeekend(d) || holidays.has(isoDay(d));
+      // Fällig am genannten Tag des Monats – fällt er auf ein Wochenende oder einen Feiertag, am nächsten Werktag.
+      const dueOn = (dayOfPeriod: number) => {
+        const planned = addDays(periodStart, Math.min(Math.max(dayOfPeriod, 1), 28) - 1);
+        let next = planned;
+        while (free(next) && next < periodEnd) next = addDays(next, 1);
+        if (!free(next)) return next;
+        let previous = planned;
+        while (free(previous) && previous > periodStart) previous = addDays(previous, -1);
+        return previous;
+      };
+      const rows = definition.recurringTasks
+        .map((t, index) => ({
+          orderId: contract.orderId,
+          orderItemId: contract.orderItemId,
+          contractPeriodId: period.id,
+          templateKey: t.key,
+          title: `${t.title} – ${formatMonth(periodStart)}`,
+          assigneeId: contract.responsibleUserId,
+          dueDate: dueOn(t.dayOfPeriod),
+          estimateMinutes: t.estimateMinutes ?? null,
+          checklist: (t.checklist ?? []).map((text, i) => ({ id: `c${i + 1}`, text, done: false })) as unknown as Prisma.InputJsonValue,
+          sourceType: "CONTRACT_PERIOD",
+          sourceId: period.id,
+          sortOrder: index,
+        }))
+        .filter((t) => !liveDay || t.dueDate >= liveDay);
+      if (rows.length) await client.task.createMany({ skipDuplicates: true, data: rows });
+    }
   }
 
   // Berichtsentwurf des Zeitraums (genau einer)
@@ -307,13 +333,19 @@ export async function runMonthly(now: Date): Promise<{ created: number; existing
     else if (result.created) created++;
     else existing++;
   }
-  // Abgelaufene Zeiträume: abschließen und nachträglich abzurechnende Monate abrechenbar stellen
-  const ended = await db.contractPeriod.findMany({ where: { status: "OPEN", periodEnd: { lt: now } }, select: { id: true, billableItemId: true } });
+  const closed = await closeEndedPeriods(now);
+  return { created, existing, skipped, closed };
+}
+
+/** Schließt abgelaufene Zeiträume ab und stellt nachträglich abzurechnende Monate abrechenbar. */
+export async function closeEndedPeriods(now: Date): Promise<number> {
+  const day = today((await loadAgency()).timezone, now);
+  const ended = await db.contractPeriod.findMany({ where: { status: "OPEN", periodEnd: { lt: day } }, select: { id: true, billableItemId: true } });
   for (const period of ended) {
     await db.contractPeriod.update({ where: { id: period.id }, data: { status: "CLOSED", closedAt: new Date() } });
     if (period.billableItemId) await db.billableItem.updateMany({ where: { id: period.billableItemId, status: "PLANNED" }, data: { status: "READY", readyAt: new Date() } });
   }
-  return { created, existing, skipped, closed: ended.length };
+  return ended.length;
 }
 
 /** Meldet einmal je Zeitraum, wenn das Kontingent die Warnschwelle erreicht. */

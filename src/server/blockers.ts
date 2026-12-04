@@ -28,7 +28,7 @@ export async function reevaluateBlockers(client: Db, orderId: string): Promise<{
       materialRequest: { select: { status: true } },
       accessGrant: { select: { status: true } },
       query: { select: { status: true } },
-      approvalRequest: { select: { status: true, items: { select: { decision: true } } } },
+      approvalRequest: { select: { status: true, items: { select: { decision: true, proofVersion: { select: { proof: { select: { status: true } } } } } } } },
       briefing: { select: { status: true } },
     },
   });
@@ -39,7 +39,9 @@ export async function reevaluateBlockers(client: Db, orderId: string): Promise<{
     if (b.materialRequest) done = materialResolved(b.materialRequest.status);
     else if (b.accessGrant) done = b.accessGrant.status === "ACTIVE";
     else if (b.query) done = b.query.status !== "OPEN";
-    else if (b.approvalRequest) done = b.approvalRequest.status === "COMPLETED" && b.approvalRequest.items.every((i) => i.decision === "APPROVED");
+    // Eine Freigabe hält nichts mehr auf, wenn jedes ihrer Ergebnisse freigegeben ist – in der
+    // vorgelegten Version oder, nach einem Änderungswunsch, in einer späteren.
+    else if (b.approvalRequest) done = b.approvalRequest.status !== "OPEN" && b.approvalRequest.items.every((i) => i.decision === "APPROVED" || i.proofVersion.proof.status === "APPROVED");
     else if (b.briefing) done = b.briefing.status === "SUBMITTED" || b.briefing.status === "REVIEWED";
     else done = false; // Grund wurde gelöscht (Kaskade) – kommt praktisch nicht vor
     if (done && !b.resolvedAt) {
@@ -59,6 +61,8 @@ export interface OpenBlocker {
   kind: "MATERIAL" | "ACCESS" | "QUERY" | "APPROVAL" | "BRIEFING";
   reason: string;
   since: Date;
+  /** Wer ist am Zug: der Kunde oder die Agentur? */
+  waitingOn: "CLIENT" | "AGENCY";
   /** Wen betrifft es? */
   taskId: string | null;
   taskTitle: string | null;
@@ -92,8 +96,8 @@ export async function openBlockers(client: Db, where: { orderId?: string; orderI
       milestone: { select: { id: true, title: true, plannedDate: true, status: true } },
       materialRequest: { select: { id: true, title: true, status: true, requestedAt: true } },
       accessGrant: { select: { id: true, kind: true, label: true, status: true, requestedAt: true, createdAt: true } },
-      query: { select: { id: true, subject: true, createdAt: true } },
-      approvalRequest: { select: { id: true, title: true, requestedAt: true, createdAt: true } },
+      query: { select: { id: true, subject: true, createdAt: true, toContactId: true } },
+      approvalRequest: { select: { id: true, title: true, status: true, requestedAt: true, completedAt: true, createdAt: true, items: { select: { decision: true, proofVersion: { select: { proof: { select: { status: true } } } } } } } },
       briefing: { select: { id: true, title: true, status: true, sentAt: true, createdAt: true } },
     },
     orderBy: { createdAt: "asc" },
@@ -115,17 +119,25 @@ export async function openBlockers(client: Db, where: { orderId?: string; orderI
     if (b.materialRequest) {
       const m = b.materialRequest;
       const reason = m.status === "RECEIVED" ? `${m.title} ist eingegangen und noch nicht geprüft` : m.status === "UNSUITABLE" || m.status === "REPLACEMENT_REQUESTED" ? `${m.title} ist ungeeignet – Ersatz angefordert` : `${m.title} fehlt`;
-      out.push({ ...base, kind: "MATERIAL", reason, since: m.requestedAt, targetId: m.id, href: `/auftraege/${b.orderId}/material#material-${m.id}` });
+      out.push({ ...base, kind: "MATERIAL", reason, since: m.requestedAt, waitingOn: m.status === "RECEIVED" ? "AGENCY" : "CLIENT", targetId: m.id, href: `/auftraege/${b.orderId}/material#material-${m.id}` });
     } else if (b.accessGrant) {
       const a = b.accessGrant;
       const label = a.label || ACCESS_LABEL[a.kind] || "Zugang";
-      out.push({ ...base, kind: "ACCESS", reason: a.status === "PROBLEM" ? `Zugang „${label}“ funktioniert nicht` : `Zugang „${label}“ fehlt`, since: a.requestedAt ?? a.createdAt, targetId: a.id, href: `/auftraege/${b.orderId}/material#zugang-${a.id}` });
+      out.push({ ...base, kind: "ACCESS", reason: a.status === "PROBLEM" ? `Zugang „${label}“ funktioniert nicht` : a.status === "INVITED" ? `Einladung zu „${label}“ ist noch nicht angenommen und geprüft` : a.status === "NOT_REQUESTED" ? `Zugang „${label}“ ist noch nicht angefragt` : `Zugang „${label}“ fehlt`, since: a.requestedAt ?? a.createdAt, waitingOn: a.status === "NOT_REQUESTED" || a.status === "INVITED" ? "AGENCY" : "CLIENT", targetId: a.id, href: `/auftraege/${b.orderId}/material#zugang-${a.id}` });
     } else if (b.query) {
-      out.push({ ...base, kind: "QUERY", reason: `Rückfrage offen: ${b.query.subject}`, since: b.query.createdAt, targetId: b.query.id, href: `/auftraege/${b.orderId}/material#rueckfrage-${b.query.id}` });
+      out.push({ ...base, kind: "QUERY", reason: `Rückfrage offen: ${b.query.subject}`, since: b.query.createdAt, waitingOn: b.query.toContactId ? "CLIENT" : "AGENCY", targetId: b.query.id, href: `/auftraege/${b.orderId}/material#rueckfrage-${b.query.id}` });
     } else if (b.approvalRequest) {
-      out.push({ ...base, kind: "APPROVAL", reason: `Freigabe offen: ${b.approvalRequest.title}`, since: b.approvalRequest.requestedAt ?? b.approvalRequest.createdAt, targetId: b.approvalRequest.id, href: `/auftraege/${b.orderId}/freigaben/${b.approvalRequest.id}` });
+      const r = b.approvalRequest;
+      if (r.status === "OPEN") {
+        out.push({ ...base, kind: "APPROVAL", reason: `Freigabe offen: ${r.title}`, since: r.requestedAt ?? r.createdAt, waitingOn: "CLIENT", targetId: r.id, href: `/auftraege/${b.orderId}/freigaben/${r.id}` });
+      } else {
+        // Der Kunde hat entschieden und Änderungen gewünscht. Liegt die neue Version schon wieder
+        // zur Freigabe vor, trägt die neue Freigabe die Blockierung – sonst ist die Agentur am Zug.
+        const reworking = r.items.some((i) => i.decision === "CHANGES_REQUESTED" && i.proofVersion.proof.status !== "APPROVED" && i.proofVersion.proof.status !== "IN_REVIEW");
+        if (reworking) out.push({ ...base, kind: "APPROVAL", reason: `Änderungswunsch noch nicht umgesetzt: ${r.title}`, since: r.completedAt ?? r.requestedAt ?? r.createdAt, waitingOn: "AGENCY", targetId: r.id, href: `/auftraege/${b.orderId}/freigaben/${r.id}` });
+      }
     } else if (b.briefing) {
-      out.push({ ...base, kind: "BRIEFING", reason: b.briefing.status === "DRAFT" ? "Briefing ist noch nicht versendet" : "Briefing ist noch nicht abgesendet", since: b.briefing.sentAt ?? b.briefing.createdAt, targetId: b.briefing.id, href: `/auftraege/${b.orderId}/material#briefing` });
+      out.push({ ...base, kind: "BRIEFING", reason: b.briefing.status === "DRAFT" ? "Briefing ist noch nicht versendet" : "Briefing ist noch nicht abgesendet", since: b.briefing.sentAt ?? b.briefing.createdAt, waitingOn: b.briefing.status === "DRAFT" ? "AGENCY" : "CLIENT", targetId: b.briefing.id, href: `/auftraege/${b.orderId}/material#briefing` });
     }
   }
   return out;

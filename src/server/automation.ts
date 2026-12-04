@@ -1,5 +1,5 @@
 import "server-only";
-import { addBusinessDays, addDays, formatDay, formatMonth, isoDay, parseDay, startOfMonth, today } from "@/lib/dates";
+import { addBusinessDays, addDays, formatDay, formatMonth, isWeekend, isoDay, parseDay, startOfMonth, today } from "@/lib/dates";
 import { db } from "@/lib/db";
 import { ActionError } from "@/lib/errors";
 import { formatMoney } from "@/lib/money";
@@ -91,13 +91,14 @@ export const RULE_DEFINITIONS: RuleDefinition[] = [
     name: "Material unvollständig",
     trigger: "material.reminder_due",
     description: "Erinnert den Kunden gesammelt an alles, was noch offen ist – eine Nachricht je Kontakt, nie eine je Datei.",
-    condition: "Material ist seit mindestens {firstAfterDays} Tagen angefragt, die letzte Erinnerung liegt {repeatEveryDays} Tage zurück und es gab weniger als {maxReminders} Erinnerungen.",
+    condition: "Material wird in höchstens {leadDays} Tagen gebraucht (oder ist überfällig bzw. als Ersatz angefordert), ist seit mindestens {firstAfterDays} Tagen angefragt, die letzte Erinnerung liegt {repeatEveryDays} Tage zurück und es gab weniger als {maxReminders} Erinnerungen.",
     conditionFields: [
+      { key: "leadDays", label: "Erinnern, wenn Material gebraucht wird in höchstens", type: "number", unit: "Tagen", min: 0, max: 90 },
       { key: "firstAfterDays", label: "Erste Erinnerung nach", type: "number", unit: "Tagen", min: 1, max: 60 },
       { key: "repeatEveryDays", label: "Wiederholen alle", type: "number", unit: "Tage", min: 1, max: 60 },
       { key: "maxReminders", label: "Höchstens", type: "number", unit: "Erinnerungen", min: 1, max: 10 },
     ],
-    defaultConditions: { firstAfterDays: 3, repeatEveryDays: 4, maxReminders: 3 },
+    defaultConditions: { leadDays: 7, firstAfterDays: 3, repeatEveryDays: 4, maxReminders: 3 },
     steps: [
       { key: "remind", label: "Offene Punkte gesammelt an den Kunden senden", defaultEnabled: true },
       { key: "escalate", label: "Nach der letzten Erinnerung intern melden", defaultEnabled: true },
@@ -743,8 +744,11 @@ const EXECUTORS: Record<string, (ctx: RunContext) => Promise<Outcome>> = {
 
   async project_finished(ctx) {
     const orderId = ctx.payload.entityId;
-    const order = await db.order.findUnique({ where: { id: orderId }, include: { company: { select: { name: true } }, items: { select: { domain: true } }, accessGrants: { where: { status: "ACTIVE" }, select: { id: true } } } });
-    if (!order || order.status !== "COMPLETED") {
+    const order = await db.order.findUnique({ where: { id: orderId }, include: { company: { select: { name: true } }, items: { select: { domain: true, billing: true, costKind: true, status: true } }, accessGrants: { where: { status: "ACTIVE" }, select: { id: true } } } });
+    // Bei Aufträgen mit laufender Betreuung endet nur der Projektteil; der Auftrag bleibt offen.
+    const projectItems = order?.items.filter((i) => i.billing === "ONE_TIME" && i.costKind === "FEE") ?? [];
+    const projectPartDone = ctx.payload.data?.scope === "PROJECT_PART" && projectItems.length > 0 && projectItems.every((i) => i.status === "ACCEPTED" || i.status === "CANCELLED");
+    if (!order || (order.status !== "COMPLETED" && !projectPartDone)) {
       info(ctx, "Der Auftrag ist nicht abgeschlossen.");
       return "NOT_APPLICABLE";
     }
@@ -801,7 +805,7 @@ const EXECUTORS: Record<string, (ctx: RunContext) => Promise<Outcome>> = {
         const existing = await db.activity.findFirst({ where: { orderId, type: "COMMITMENT", title: { startsWith: "Folgeauftrag ansprechen" } } });
         if (existing) return "Die Wiedervorlage war bereits angelegt.";
         const dueDate = addDays(today(), Number(ctx.conditions.followUpAfterDays ?? 30));
-        await logActivity({ type: "COMMITMENT", title: `Folgeauftrag ansprechen: ${order.company.name}`, body: `„${order.title}“ wurde am ${formatDay(order.completedAt)} abgeschlossen.`, orderId, companyId: order.companyId, authorLabel: ctx.actor.label, dueDate, ownerUserId: order.leadUserId, linkUrl: `/kunden/${order.companyId}`, linkLabel: "Kundenakte öffnen" });
+        await logActivity({ type: "COMMITMENT", title: `Folgeauftrag ansprechen: ${order.company.name}`, body: `„${order.title}“ wurde am ${formatDay(order.completedAt ?? today())} abgeschlossen.`, orderId, companyId: order.companyId, authorLabel: ctx.actor.label, dueDate, ownerUserId: order.leadUserId, linkUrl: `/kunden/${order.companyId}`, linkLabel: "Kundenakte öffnen" });
         return `Wiedervorlage für den ${formatDay(dueDate)} angelegt.`;
       },
     );
@@ -1042,10 +1046,14 @@ async function materialReminderState(orderId: string, conditions: Record<string,
   const first = Number(conditions.firstAfterDays ?? 3);
   const repeat = Number(conditions.repeatEveryDays ?? 4);
   const max = Number(conditions.maxReminders ?? 3);
+  const lead = Number(conditions.leadDays ?? 7);
+  // Erinnert wird erst, wenn etwas davon bald gebraucht wird – nicht Wochen im Voraus.
+  const due = open.filter((m) => m.status !== "REQUESTED" || !m.neededBy || m.neededBy.getTime() - now.getTime() <= lead * dayMs);
+  if (due.length === 0) return { open: open.length, titles, remind: false, escalate: false, reminders: 0, reason: `Nichts davon wird in den nächsten ${lead} Tagen gebraucht.` };
   const previous = await db.automationRun.findMany({ where: { ruleId, orderId, isTest: false, status: "SUCCESS" }, select: { log: true } });
   const reminders = previous.filter((r) => parseRunLog(r.log).some((e) => e.step === "remind" && e.status === "OK")).length;
   const escalated = previous.some((r) => parseRunLog(r.log).some((e) => e.step === "escalate" && e.status === "OK"));
-  const oldestDays = Math.floor((now.getTime() - open[0].requestedAt.getTime()) / dayMs);
+  const oldestDays = Math.floor((now.getTime() - due[0].requestedAt.getTime()) / dayMs);
   const lastReminded = open.reduce<Date | null>((max2, m) => (m.lastRemindedAt && (!max2 || m.lastRemindedAt > max2) ? m.lastRemindedAt : max2), null);
   const sinceLast = lastReminded ? Math.floor((now.getTime() - lastReminded.getTime()) / dayMs) : null;
   if (reminders >= max) {
@@ -1067,7 +1075,9 @@ export async function runScheduledTriggers(now: Date): Promise<{ materialReminde
   let materialReminders = 0;
   const materialRule = await db.automationRule.findUnique({ where: { key: "material_incomplete" } });
   const materialDef = ruleDefinition("material_incomplete")!;
-  if (materialRule) {
+  // An Wochenenden und Feiertagen erinnert die Regel nicht – sie holt es am nächsten Werktag nach.
+  const restDay = (agency.quietHours.weekends && isWeekend(day)) || (agency.quietHours.holidays && (await db.holiday.count({ where: { date: day } })) > 0);
+  if (materialRule && !(materialRule.respectQuietHours && restDay)) {
     const orders = await db.order.findMany({ where: { status: { in: ["PREPARING", "ACTIVE"] }, materialRequests: { some: { required: true, status: { in: ["REQUESTED", "REPLACEMENT_REQUESTED", "UNSUITABLE"] } } } }, select: { id: true, companyId: true } });
     for (const order of orders) {
       const state = await materialReminderState(order.id, ruleConditions(materialRule, materialDef), materialRule.id);

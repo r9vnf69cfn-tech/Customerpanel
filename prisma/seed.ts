@@ -1,52 +1,53 @@
 // Demodaten für Shield Digital. Ausschließlich fiktive Firmen, Personen und Beträge.
-// Aufruf: npm run db:seed   (löscht vorhandene Daten und baut die Demo neu auf)
-import "dotenv/config";
+//
+// Aufruf: npm run db:seed
+// Leert die Datenbank und den Dateispeicher und baut die Demo neu auf. Die Vorgänge entstehen
+// über dieselben Fachfunktionen wie im Betrieb und liegen relativ zum heutigen Tag – die Demo
+// sieht deshalb an jedem Tag gleich aktuell aus.
+import { mkdir, readdir, rm } from "node:fs/promises";
+import path from "node:path";
+import { addDays, day } from "@/lib/dates";
 import { db } from "@/lib/db";
-import { createUserWithPassword } from "@/server/users";
+import { DEMO_PASSWORD, DEMO_USERS, resetDatabase, seedBase } from "./seed/base";
+import { at, moment, realToday, uninstallStoryClock } from "./seed/clock";
+import { playDemo } from "./seed/demo";
 
-export const DEMO_PASSWORD = "ShieldDemo!2026";
+/** Entfernt die Dateien der vorherigen Demo; die Datenbank kennt sie nach dem Leeren nicht mehr. */
+async function clearStorage(): Promise<void> {
+  const root = path.resolve(process.env.STORAGE_DIR ?? "./storage");
+  await mkdir(root, { recursive: true });
+  for (const entry of await readdir(root)) {
+    if (entry.startsWith(".")) continue;
+    await rm(path.join(root, entry), { recursive: true, force: true });
+  }
+}
 
 async function main() {
-  await db.$executeRawUnsafe(`
-    DO $$ DECLARE r RECORD; BEGIN
-      FOR r IN (SELECT tablename FROM pg_tables WHERE schemaname = 'public' AND tablename <> '_prisma_migrations') LOOP
-        EXECUTE 'TRUNCATE TABLE "' || r.tablename || '" CASCADE';
-      END LOOP;
-    END $$;`);
+  const startedAt = performance.now();
+  const T = realToday();
+  await resetDatabase();
+  await clearStorage();
 
-  await db.agencySettings.create({
-    data: {
-      id: "agency",
-      name: "Shield Digital",
-      legalName: "Shield Digital GmbH",
-      street: "Lindenstraße 14",
-      zip: "50674",
-      city: "Köln",
-      email: "hallo@shield-digital.example",
-      phone: "+49 221 555 01 40",
-      website: "https://shield-digital.example",
-      bankName: "Rheinische Musterbank",
-      iban: "DE02 1203 0000 0000 2020 51",
-      bic: "BYLADEM1001",
-      accountHolder: "Shield Digital GmbH",
-      vatId: "DE123456789",
-      taxNumber: "214/5901/0000",
-      registerCourt: "Amtsgericht Köln",
-      registerNumber: "HRB 00000",
-      managingDirectors: "Katharina Brandt",
-      emailFromName: "Shield Digital",
-      emailFromAddress: "hallo@shield-digital.example",
-      emailSignature: "Shield Digital GmbH · Lindenstraße 14 · 50674 Köln",
-    },
-  });
+  // Die Agentur gibt es schon länger als ihre Vorgänge.
+  const base = await at(moment(addDays(T, -420), "09:00"), () => seedBase({ priceFrom: day(addDays(T, -300).getUTCFullYear(), 1, 1) }));
+  const result = await playDemo(base);
+  uninstallStoryClock();
 
-  await createUserWithPassword({ name: "Katharina Brandt", email: "inhaberin@shield-digital.example", password: DEMO_PASSWORD, role: "OWNER", title: "Inhaberin", costRateCents: 6500 });
-  console.log("Demodaten angelegt.");
+  const [companies, orders, invoices, tasks, files] = await Promise.all([db.company.count(), db.order.count(), db.invoice.count(), db.task.count(), db.fileAsset.count()]);
+  const seconds = Math.round((performance.now() - startedAt) / 100) / 10;
+  console.log(`Demodaten angelegt in ${seconds} s: ${result.played} Schritte, ${result.ticks} Tagesläufe${result.skipped ? `, ${result.skipped} Schritte liegen noch in der Zukunft` : ""}.`);
+  console.log(`${companies} Firmen, ${orders} Aufträge, ${invoices} Rechnungen, ${tasks} Aufgaben, ${files} Dateien.`);
+  console.log("");
+  console.log(`Anmeldung (Passwort für alle: ${DEMO_PASSWORD})`);
+  for (const user of DEMO_USERS) console.log(`  ${user.title.padEnd(18)} ${user.email}`);
+  const clients = await db.user.findMany({ where: { role: "CLIENT" }, include: { contact: { include: { company: true } } }, orderBy: { createdAt: "asc" } });
+  for (const user of clients) console.log(`  ${"Kundenkontakt".padEnd(18)} ${user.email}  (${user.name}, ${user.contact?.company.name ?? "–"})`);
 }
 
 main()
   .then(() => db.$disconnect())
   .catch(async (error) => {
+    uninstallStoryClock();
     console.error(error);
     await db.$disconnect();
     process.exit(1);

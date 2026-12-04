@@ -150,22 +150,32 @@ export async function draftSingleQuote(base: BaseData, customer: Customer, servi
   return { quoteId: quote.id, versionId, items: await itemsByService(versionId) };
 }
 
-/**
- * Versendet das Angebot und lässt es den Kunden im Portal mit einer konkreten Auswahl annehmen.
- * Die Regel „Angebot angenommen“ legt daraus den Auftrag an.
- */
-export async function sendAndAccept(base: BaseData, customer: Customer, draft: DraftQuote, chosenOptional: string[] = [], contactSlot = "owner") {
-  await sendQuote({ versionId: draft.versionId }, staff(base.users.lead));
+/** Der Kunde nimmt die versandte Version im Portal mit einer konkreten Auswahl an. */
+export async function acceptAs(customer: Customer, draft: DraftQuote, chosenOptional: string[] = [], contactSlot = "owner", note?: string) {
   const contact = customer.contacts[contactSlot];
   const selectedIds = chosenOptional.map((key) => draft.items[key].id);
   const version = await db.quoteVersion.findUniqueOrThrow({ where: { id: draft.versionId }, include: { items: true } });
   const chosen = new Set(selectedIds);
   const totals = quoteTotals(version.items.map((i) => ({ ...i, selected: i.optionGroup || i.isOptional ? chosen.has(i.id) : true })));
   await acceptQuote(
-    { versionId: draft.versionId, selectedIds, name: `${contact.firstName} ${contact.lastName}`, shownOneTimeGrossCents: totals.oneTime.grossCents, shownMonthlyNetCents: totals.monthly.netCents },
+    { versionId: draft.versionId, selectedIds, name: `${contact.firstName} ${contact.lastName}`, note: note ?? null, shownOneTimeGrossCents: totals.oneTime.grossCents, shownMonthlyNetCents: totals.monthly.netCents },
     { userId: contact.userId, contactId: contact.id, label: `${contact.firstName} ${contact.lastName}` },
   );
   const order = await db.order.findUnique({ where: { quoteVersionId: draft.versionId } });
   if (!order) throw new Error("Aus dem angenommenen Angebot ist kein Auftrag entstanden.");
   return order;
+}
+
+/**
+ * Versendet das Angebot und lässt es den Kunden im Portal mit einer konkreten Auswahl annehmen.
+ * Die Regel „Angebot angenommen“ legt daraus den Auftrag an.
+ */
+export async function sendAndAccept(base: BaseData, customer: Customer, draft: DraftQuote, chosenOptional: string[] = [], contactSlot = "owner") {
+  await sendQuote({ versionId: draft.versionId }, staff(base.users.lead));
+  return acceptAs(customer, draft, chosenOptional, contactSlot);
+}
+
+/** Positionen eines Angebotsentwurfs nach Leistungsschlüssel (nach Änderungen neu laden). */
+export async function quoteItems(versionId: string): Promise<DraftQuote["items"]> {
+  return itemsByService(versionId);
 }

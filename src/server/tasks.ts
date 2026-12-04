@@ -294,6 +294,15 @@ export async function completeMilestone(input: { milestoneId: string; force?: bo
     await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "milestone.completed", entityType: "Milestone", entityId: milestone.id, summary: `Meilenstein „${milestone.title}“ erreicht${input.force && (milestone.tasks.length || milestone.blockers.length) ? " (trotz offener Punkte)" : ""}`, orderId: milestone.orderId }, tx);
     return { milestone: updated, readyCount, changed: true };
   });
+  if (result.changed && result.milestone.orderItemId) {
+    // Ist damit die Einrichtung einer laufend betreuten Leistung abgeschlossen, entstehen jetzt
+    // die wiederkehrenden Aufgaben des laufenden Monats.
+    const contract = await db.contract.findFirst({ where: { orderItemId: result.milestone.orderItemId, status: "ACTIVE", startDate: { lte: today() } }, select: { id: true } });
+    if (contract) {
+      const { ensurePeriod } = await import("@/server/contracts");
+      await ensurePeriod(contract.id, today());
+    }
+  }
   if (result.changed && result.readyCount > 0) {
     const accounting = await db.user.findMany({ where: { active: true, role: { in: ["ACCOUNTING", "OWNER"] } }, select: { id: true } });
     await notifyMany(accounting.map((u) => u.id), { type: "SYSTEM", title: `Abrechenbar nach „${result.milestone.title}“`, body: result.readyCount === 1 ? "Ein Zahlungsschritt kann jetzt berechnet werden." : `${result.readyCount} Zahlungsschritte können jetzt berechnet werden.`, link: `/auftraege/${result.milestone.orderId}/finanzen`, groupKey: `billable:${result.milestone.orderId}` });

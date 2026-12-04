@@ -1060,6 +1060,7 @@ model Deliverable {
   tasks    Task[]
   proofs   Proof[]
   sitePage SitePage?
+  creative Creative?
 
   @@index([orderId])
 }
@@ -2411,6 +2412,8 @@ model Creative {
   id              String    @id @default(cuid())
   orderItemId     String
   orderItem       OrderItem @relation(fields: [orderItemId], references: [id], onDelete: Cascade)
+  deliverableId   String?   @unique
+  deliverable     Deliverable? @relation(fields: [deliverableId], references: [id], onDelete: SetNull)
   code            String
   title           String
   stage           String    @default("IDEA")
