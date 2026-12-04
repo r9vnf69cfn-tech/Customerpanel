@@ -275,7 +275,7 @@ describe("E-Mail-Vorlagen", () => {
   it("prüft Platzhalter und hält den Entwurf vom Versand fern", async () => {
     const state = (await loadEmailTemplate(key))!;
     expect(state.placeholders.map((p) => p.name)).toEqual(expect.arrayContaining(["agentur", "anrede", "auftrag", "anzahl", "link"]));
-    await expect(saveEmailDraft({ key, subject: "Briefing {kunde}", body: state.published.body }, owner())).rejects.toMatchObject({ fields: { subject: expect.stringMatching(/Unbekannter Platzhalter \{kunde\}/) } });
+    await expect(saveEmailDraft({ key, subject: "Briefing {kunde}", body: state.published.body }, owner())).rejects.toMatchObject({ fieldErrors: { subject: expect.stringMatching(/Unbekannter Platzhalter \{kunde\}/) } });
     expect((await saveEmailDraft({ key, subject: state.published.subject, body: state.published.body }, owner())).draft).toBe(false);
     await saveEmailDraft({ key, subject: "Bitte ausfüllen: Briefing für „{auftrag}“", body: `${state.published.body}\n\nVielen Dank!`, expectedStamp: state.stamp }, owner());
     const sent = await composeMail({ templateKey: key, vars: { auftrag: "Website" } });

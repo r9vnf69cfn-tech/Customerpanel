@@ -58,6 +58,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Betreuung: Zeiträume, Kontingent, Zusatzbudget, Preisänderung mit Vorschau, Pausen, Kündigung, Schlussprüfung; Vertragsübersicht; Betreuung im Portal; Zeiterfassung mit Timer | ja | `tests/betreuung.test.ts` (Abnahme 3), `tests/zeiten.test.ts`, `e2e/betreuung.cjs` |
 | Einstellungen: Agenturdaten als Entwurf mit Vorschau und Veröffentlichung, Nummernkreise, Arbeitszeiten und Feiertage, Benutzer mit Rollen, Einzelrechten und Einladung, Konto mit Zwei-Faktor-Anmeldung und Geräten, Testpostfach, Protokoll | ja | `tests/einstellungen.test.ts`, `e2e/einstellungen.cjs` |
 | Meta Ads: Motive nach Station mit dem echten Bild, Varianten, Formate Feed/Story/Reel, Vorlage ins Freigabecenter, Creator und Nutzungsrechte, Testkalender, Nachschub, Ergebnisse neben dem Motiv | ja | `tests/meta-ads.test.ts` (Abnahme 5, vier Anzeigen), `e2e/meta-ads.cjs` |
+| Website: Seiteninventar, Inhalte je Unterseite (Kunde liefert im Portal, Rückmeldung je Feld), Abschnitte und Meilensteine, Launch-Prüfliste mit Freigabe; Support-Tickets intern und im Portal mit Einstufung (Fehler, enthaltene Wartung, Zusatzleistung); Pflegeübersicht mit Verlängerungen | ja | `tests/website.test.ts`, `tests/support.test.ts`, `e2e/website.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -65,7 +66,6 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## In Arbeit
 
-- Etappe 3: Website, Support, Pflege
 
 ## Offen
 
