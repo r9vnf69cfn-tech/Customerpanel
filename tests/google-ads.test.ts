@@ -411,11 +411,11 @@ describe("Textwerkstatt und Kundenfreigabe", () => {
   });
 
   it("macht einen freigegebenen Text durch eine Änderung wieder zum Entwurf", async () => {
-    const label = await saveAdCopy({ orderId: main.orderId, adGroupId: groupId, copyId, ...(await copy()), label: "Variante A – Neuanlage" }, jonas());
+    const label = await saveAdCopy({ orderId: main.orderId, copyId, ...(await copy()), adGroupId: groupId, label: "Variante A – Neuanlage" }, jonas());
     // Nur die Bezeichnung geändert: Die Freigabe bleibt.
     expect(label).toMatchObject({ changed: true, reopened: false });
     expect(label.copy.status).toBe("APPROVED");
-    const edited = await saveAdCopy({ orderId: main.orderId, adGroupId: groupId, copyId, ...(await copy()), path2: "beuel" }, jonas());
+    const edited = await saveAdCopy({ orderId: main.orderId, copyId, ...(await copy()), adGroupId: groupId, path2: "beuel" }, jonas());
     expect(edited.reopened).toBe(true);
     expect(edited.copy.status).toBe("DRAFT");
   });
@@ -427,7 +427,7 @@ describe("Textwerkstatt und Kundenfreigabe", () => {
     const current = await copy();
     expect(current.proof!.status).toBe("DRAFT");
     expect(copyState(current)).toBe("DRAFT");
-    const saved = await saveAdCopy({ orderId: main.orderId, adGroupId: groupId, copyId, ...current, path2: "bonn" }, jonas());
+    const saved = await saveAdCopy({ orderId: main.orderId, copyId, ...current, adGroupId: groupId, path2: "bonn" }, jonas());
     expect(saved.copy.status).toBe("DRAFT");
     // Ohne laufende Freigabe lässt sich die Gruppe entfernen; der Freigabeverlauf bleibt erhalten.
     expect(await removeAdGroup({ orderId: main.orderId, adGroupId: groupId }, jonas())).toEqual({ removed: true });

@@ -82,7 +82,7 @@ export async function setCreativePlan(input: { orderId: string; minReady: number
   const plan: CreativePlan = { minReady: input.minReady, rightsWarnDays: input.rightsWarnDays };
   if (before.minReady === plan.minReady && before.rightsWarnDays === plan.rightsWarnDays) return plan;
   const terms = { ...((home.creativeItem.contractTerms && typeof home.creativeItem.contractTerms === "object" ? home.creativeItem.contractTerms : {}) as Record<string, unknown>), creativePlan: plan };
-  await db.orderItem.update({ where: { id: home.creativeItem.id }, data: { contractTerms: terms as Prisma.InputJsonValue } });
+  await db.orderItem.update({ where: { id: home.creativeItem.id }, data: { contractTerms: terms as unknown as Prisma.InputJsonValue } });
   await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "creative.plan_changed", entityType: "OrderItem", entityId: home.creativeItem.id, summary: `Materialnachschub: mindestens ${plan.minReady} einsatzbereite Motive, Hinweis ${plan.rightsWarnDays} Tage vor Ablauf der Nutzungsrechte`, before, after: plan, companyId: home.creativeItem.order.companyId, orderId: input.orderId });
   return plan;
 }
@@ -1056,7 +1056,7 @@ export async function taskPackage(orderId: string, client: Db = db): Promise<Pac
     client.approvalRequest.count({ where: { orderId, status: "OPEN", items: { some: { proofVersion: { proof: { creativeId: { not: null } } } } } } }),
   ]);
   return PACKAGE_PHASES.map((phase) => {
-    const own = tasks.filter((t) => (t.sourceType === PACKAGE_SOURCE ? t.sourceId === phase.key : !!t.templateKey && phase.templateKeys.includes(t.templateKey)));
+    const own = tasks.filter((t) => (t.sourceType === PACKAGE_SOURCE ? t.sourceId === phase.key : !!t.templateKey && (phase.templateKeys as readonly string[]).includes(t.templateKey)));
     const done = own.filter((t) => t.status === "DONE").length;
     let fact: PackagePhase["fact"] = null;
     if (phase.key === "material" && materials.length) {

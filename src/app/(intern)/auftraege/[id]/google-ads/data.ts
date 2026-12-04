@@ -98,7 +98,7 @@ export async function loadChecks(orderId: string, itemId: string) {
   const taskIds = checks.map((c) => c.followUpTaskId).filter((id): id is string => !!id);
   const [tasks, history] = await Promise.all([
     taskIds.length ? db.task.findMany({ where: { id: { in: taskIds }, orderId }, select: { id: true, title: true, status: true, dueDate: true, assignee: { select: { name: true } } } }) : [],
-    checks.length ? db.auditLog.findMany({ where: { entityType: "ConversionCheck", action: "ads.check_recorded", entityId: { in: checks.map((c) => c.id) } }, orderBy: { createdAt: "desc" }, take: 200, select: { id: true, entityId: true, summary: true, actorLabel: true, createdAt: true } }) : [],
+    checks.length ? db.auditLog.findMany({ where: { entityType: "ConversionCheck", action: "ads.check_recorded", entityId: { in: checks.map((c) => c.id) } }, orderBy: { at: "desc" }, take: 200, select: { id: true, entityId: true, summary: true, actorLabel: true, at: true } }) : [],
   ]);
   return checks.map((check) => ({ ...check, followUpTask: tasks.find((t) => t.id === check.followUpTaskId) ?? null, history: history.filter((h) => h.entityId === check.id).slice(0, 6) }));
 }
