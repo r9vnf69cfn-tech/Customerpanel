@@ -272,6 +272,22 @@ describe("CSV-Import prüfen, übernehmen und wiederholen", () => {
     expect(period.missingDays).toEqual([]);
     expect(period.conversionMissingDays).toBe(1);
   });
+
+  it("stellt einen entfernten Tageswert wieder her, wenn dieselbe Datei erneut importiert wird", async () => {
+    const corrected = ["Tag;Kampagne;Impressionen;Klicks;Kosten;Conversions", "01.11.2026;Gartenbau Bonn – Suche;;63;48,90;3", "01.11.2026;Gartenpflege – Suche;640;22;19,40;2", "03.11.2026;Gartenbau Bonn – Suche;1.050;50;40,00;2"].join("\n");
+    const removed = await metric(day(2026, 11, 3), "gartenbau-bonn-suche");
+    await db.metricDaily.delete({ where: { id: removed!.id } });
+    const preview = await previewImport(importInput(corrected, "korrektur.csv"));
+    expect(preview.repeated).not.toBeNull();
+    expect(preview.counts).toMatchObject({ fresh: 1, changed: 0 });
+    const result = await commitImport(importInput(corrected, "korrektur.csv"), jonas());
+    expect(result).toMatchObject({ repeated: false, imported: 1, updated: 0 });
+    expect(await db.metricDaily.count()).toBe(5);
+    expect((await metric(day(2026, 11, 3), "gartenbau-bonn-suche"))!.costCents).toBe(4000);
+    // Danach ist die Datei wieder eine reine Wiederholung.
+    expect(await commitImport(importInput(corrected, "korrektur.csv"), jonas())).toMatchObject({ repeated: true, imported: 0, updated: 0 });
+    expect(await db.metricDaily.count()).toBe(5);
+  });
 });
 
 describe("Pflege von Hand", () => {

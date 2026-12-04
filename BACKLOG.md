@@ -53,6 +53,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Freigabecenter intern und im Portal: Versionen vergleichen, Anmerkungen am Punkt, Einzelentscheidungen, Korrekturrunden | ja | `tests/freigaben.test.ts` (Abnahme 5), `e2e/freigaben.cjs` |
 | Umfang und Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent, Auftrag anlegen | ja | `tests/nachtraege.test.ts`, `tests/auftragsassistent.test.ts`, `e2e/nachtraege.cjs` (Abnahme 6) |
 | Vertrieb: Pipeline, Anfragen, öffentliches Anfrageformular, Gesprächsleitfäden, Auswertung, Angebot im Portal | ja | `tests/vertrieb.test.ts`, `e2e/vertrieb.cjs` |
+| Finanzen II: Ausgaben mit Beleg, Projektertrag je Auftrag, Liquiditätsvorschau mit Annahmen, Buchhaltungsexport mit Belegprüfung, Zahlungsimport ohne Doppel, Rechnungen im Portal | ja | `tests/finanzen2.test.ts`, `e2e/finanzen2.cjs`, `docs/buchhaltung.md` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -62,8 +63,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 - Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Google Ads und Werbedaten mit CSV-Import ·
   Meta Ads · Website, Support, Pflege
-- Etappe 4: Ausgaben, Projektertrag, Liquidität, Buchhaltungsexport, Zahlungsimport, Rechnungen
-  im Portal · Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
+- Etappe 4: Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
   Testpostfach, Protokoll)
 
 ## Offen
@@ -71,9 +71,8 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 - Etappe 4: Berichte und Agenturauswertung · Regeln, Integrationen, Zeitgeber, eingehende
   E-Mails · Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
-- Bekannte Lücken im Umgesetzten: Rechnungen im Portal (`/portal/rechnungen`) · Einladung ins
-  Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Reiter Ausgaben,
-  Liquidität und Buchhaltungsexport sind verlinkt, aber noch nicht gebaut · Fassungen einer Datei
+- Bekannte Lücken im Umgesetzten: Einladung ins
+  Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
 - Abschluss: Abnahmetests 3, 5, 12, 14 · Browserdurchlauf der fünf Kernansichten ·
   Start- und Betriebsanleitung · Produktionsbuild

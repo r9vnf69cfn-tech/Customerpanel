@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
 import { Dialog, DialogActions } from "@/components/ui/dialog";
 import { ActionButton, ActionForm, Field, SelectField, SubmitButton } from "@/components/ui/form";
 import { Icon } from "@/components/ui/icons";
@@ -24,14 +24,10 @@ interface TargetInitial {
 
 /** Auftrag, Leistung, Aufgabe, Kunde, Leistungsart und Art einer Buchung. */
 function TargetFields({ options, activityTypes, initial, known }: { options: BookingOptions; activityTypes: string[]; initial?: TargetInitial; known?: BookingOrder | null }) {
-  const orders = useMemo(() => {
-    if (!known) return options.orders;
-    const listed = options.orders.find((o) => o.id === known.id);
-    if (!listed) return [known, ...options.orders];
-    // Erledigte Aufgabe oder beendete Leistung eines bestehenden Eintrags bleibt wählbar.
-    const merged = { ...listed, items: [...listed.items, ...known.items.filter((i) => !listed.items.some((x) => x.id === i.id))], tasks: [...listed.tasks, ...known.tasks.filter((t) => !listed.tasks.some((x) => x.id === t.id))] };
-    return options.orders.map((o) => (o.id === merged.id ? merged : o));
-  }, [options.orders, known]);
+  // Erledigte Aufgabe oder beendete Leistung eines bestehenden Eintrags bleibt wählbar.
+  const listed = known ? options.orders.find((o) => o.id === known.id) : undefined;
+  const merged = known && listed ? { ...listed, items: [...listed.items, ...known.items.filter((i) => !listed.items.some((x) => x.id === i.id))], tasks: [...listed.tasks, ...known.tasks.filter((t) => !listed.tasks.some((x) => x.id === t.id))] } : null;
+  const orders = !known ? options.orders : merged ? options.orders.map((o) => (o.id === merged.id ? merged : o)) : [known, ...options.orders];
   const only = options.requireOrder && orders.length === 1 ? orders[0] : null;
   const [orderId, setOrderId] = useState(initial?.orderId ?? only?.id ?? "");
   const [itemId, setItemId] = useState(initial?.orderItemId ?? (only && !initial && only.items.length === 1 ? only.items[0].id : ""));

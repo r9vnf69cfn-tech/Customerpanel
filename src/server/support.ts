@@ -857,3 +857,8 @@ export async function supportReminders(where: Prisma.ManagedSiteWhereInput, now:
 }
 
 export { OPEN_STATUSES as TICKET_OPEN, labelOf as ticketLabel, TICKET_PRIORITY };
+
+/** Ein Ticket mit Kunde, Auftrag, Website und Meldendem – begrenzt auf das, was der Filter zulässt. */
+export async function loadTicket(where: Prisma.TicketWhereInput, client: Db = db): Promise<TicketFull | null> {
+  return client.ticket.findFirst({ where, include: ticketInclude });
+}

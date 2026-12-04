@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { PortalShell, type PortalDestination } from "@/components/portal/shell";
 import { db } from "@/lib/db";
 import { getAgency } from "@/lib/settings";
+import { portalHasSupport } from "@/server/support";
 import { endPreviewAction } from "./actions";
 import { getViewer } from "./data";
 
@@ -17,9 +18,16 @@ export async function generateMetadata(): Promise<Metadata> {
  */
 export default async function PortalLayout({ children }: { children: ReactNode }) {
   const viewer = await getViewer();
-  const [agency, company] = await Promise.all([getAgency(), db.company.findUnique({ where: { id: viewer.companyId }, select: { name: true } })]);
+  const [agency, company, invoiceRecipient] = await Promise.all([
+    getAgency(),
+    db.company.findUnique({ where: { id: viewer.companyId }, select: { name: true } }),
+    db.orderContact.count({ where: { contactId: viewer.contactId, portalAccess: true, receivesInvoices: true, order: { companyId: viewer.companyId } } }),
+  ]);
   // Weitere Bereiche (Freigaben, Rechnungen, Berichte, Support) tragen sich hier ein, sobald es sie gibt.
   const destinations: PortalDestination[] = [{ href: "/portal", label: "Übersicht" }];
+  if (await portalHasSupport(viewer)) destinations.push({ href: "/portal/support", label: "Support" });
+  // Rechnungen sieht nur, wer in einem Auftrag Rechnungen empfängt (gleiche Regel wie die Seite selbst).
+  if (invoiceRecipient > 0) destinations.push({ href: "/portal/rechnungen", label: "Rechnungen" });
   return (
     <PortalShell
       identity={{ name: agency.name, logoUrl: agency.logoFileId ? "/api/agentur/logo" : null }}

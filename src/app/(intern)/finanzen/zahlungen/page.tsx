@@ -110,19 +110,26 @@ export default async function PaymentsPage({ searchParams }: { searchParams: Pro
         description="Zahlungseingänge und ihre Zuordnung zu Rechnungen. Eine Überweisung kann mehrere Rechnungen begleichen."
         actions={
           canBook && (
-            <Dialog
-              trigger={
-                <>
-                  <Icon name="plus" size={13} /> Zahlungseingang erfassen
-                </>
-              }
-              triggerClassName="btn btn-primary"
-              title="Zahlungseingang erfassen"
-              description="Angaben der Überweisung und ihre Verteilung auf offene Rechnungen."
-              wide
-            >
-              <PaymentForm openInvoices={openInvoices} companies={companies} todayIso={isoDay(today)} />
-            </Dialog>
+            <>
+              {hasPermission(user, "customers.view") && (
+                <Link href="/finanzen/zahlungen/import" className="btn btn-secondary">
+                  <Icon name="upload" size={13} /> Kontoumsätze importieren
+                </Link>
+              )}
+              <Dialog
+                trigger={
+                  <>
+                    <Icon name="plus" size={13} /> Zahlungseingang erfassen
+                  </>
+                }
+                triggerClassName="btn btn-primary"
+                title="Zahlungseingang erfassen"
+                description="Angaben der Überweisung und ihre Verteilung auf offene Rechnungen."
+                wide
+              >
+                <PaymentForm openInvoices={openInvoices} companies={companies} todayIso={isoDay(today)} />
+              </Dialog>
+            </>
           )
         }
       />

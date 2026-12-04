@@ -5,7 +5,7 @@ import { assertOrderAccess } from "@/lib/access";
 import { formAction } from "@/lib/action";
 import { today } from "@/lib/dates";
 import { hasPermission } from "@/lib/permissions";
-import { actionUser, type SessionUser } from "@/lib/session";
+import { ActionError, actionUser, type SessionUser } from "@/lib/session";
 import { zBool, zDay, zId, zLines, zMoney, zOptionalDay, zOptionalId, zOptionalMoney, zOptionalText, zStringList, zText } from "@/lib/validation";
 import {
   addCopyComment,
@@ -156,6 +156,7 @@ export const changeBudgetAction = formAction(
   z.object({ orderId: zId, orderItemId: zId, newMonthly: zMoney, effectiveFrom: zDay, reason: zText(500, "Bitte begründen Sie die Änderung."), approvedBy: zOptionalText(160), confirmed: zBool }),
   async (data) => {
     const user = await worker(data.orderId, "orders.manage");
+    if (!data.confirmed) throw new ActionError("Bitte bestätigen Sie, dass Sie den Plan bewusst ändern.", { confirmed: "Bestätigung fehlt." });
     const result = await changeBudget({ orderId: data.orderId, orderItemId: data.orderItemId, newMonthlyCents: data.newMonthly, effectiveFrom: data.effectiveFrom, reason: data.reason, approvedBy: data.approvedBy, today: today() }, actor(user));
     return { message: result.created ? "Budgetplan geändert. Im Werbekonto ändert sich dadurch nichts." : "Diese Änderung war bereits eingetragen." };
   },

@@ -17,6 +17,9 @@ import {
   nextPeriodStart,
   pauseContract,
   periodUsage,
+  portalCare,
+  portalDecideExtraBudget,
+  portalDecidePriceChange,
   priceChangePreview,
   proposePriceChange,
   rejectPriceChange,
@@ -437,5 +440,69 @@ describe("Monatslauf nach der Preisänderung", () => {
     const overage = await db.billableItem.findMany({ where: { sourceType: "CONTRACT_OVERAGE" } });
     expect(overage).toHaveLength(1);
     expect(overage[0]).toMatchObject({ sourceId: closedB.id, netCents: 10500, quantityMilli: 1000, status: "READY", orderId: orderB });
+  });
+});
+
+describe("Kundenportal: nur wer über das Budget entscheidet, sieht Preise und bestätigt", () => {
+  let viewer: { contactId: string; companyId: string; name: string; email: string | null; preview: boolean };
+
+  async function budgetRight(allowed: boolean) {
+    const where = { orderId: orderB, contactId: viewer.contactId };
+    const changed = await db.orderContact.updateMany({ where, data: { portalAccess: true, canApproveBudget: allowed } });
+    if (changed.count === 0) await db.orderContact.create({ data: { ...where, portalAccess: true, canApproveBudget: allowed } });
+  }
+
+  it("zeigt die angebotene Preisänderung ohne Befugnis ohne Betrag und lässt nicht entscheiden", async () => {
+    const owner = second.contacts.owner;
+    viewer = { contactId: owner.id, companyId: second.company.id, name: `${owner.firstName} ${owner.lastName}`, email: owner.email, preview: false };
+    await budgetRight(false);
+    const proposal = await proposePriceChange({ contractId: contractB, newPriceCents: 70000, effectiveFrom: m(3), reason: "Erweiterter Umfang" }, lead);
+
+    const seen = await portalCare(viewer, orderB, now);
+    expect(seen?.mayDecide).toBe(false);
+    expect(seen?.contracts[0].priceChange).toMatchObject({ id: proposal.id, oldPriceCents: null, newPriceCents: null });
+    expect(seen?.contracts[0].priceCents).toBeNull();
+    await expect(portalDecidePriceChange(viewer, { orderId: orderB, changeId: proposal.id, confirm: true, shownPriceCents: 70000 })).rejects.toThrow(/andere Person/);
+
+    // Ein Kontakt eines anderen Kunden erreicht den Auftrag gar nicht.
+    const stranger = { ...viewer, contactId: customer.contactId, companyId: main.customer.company.id };
+    expect(await portalCare(stranger, orderB, now)).toBeNull();
+    await expect(portalDecidePriceChange(stranger, { orderId: orderB, changeId: proposal.id, confirm: true, shownPriceCents: 70000 })).rejects.toThrow(/nicht gefunden/);
+    // Auch nicht über den eigenen Auftrag mit der fremden Änderung.
+    await expect(portalDecidePriceChange({ ...stranger, name: customer.label }, { orderId: main.orderId, changeId: proposal.id, confirm: true, shownPriceCents: 70000 })).rejects.toThrow(/nicht gefunden/);
+  });
+
+  it("bestätigt mit Befugnis genau den angezeigten Preis – doppelt bestätigt wirkt einmal", async () => {
+    await budgetRight(true);
+    const seen = await portalCare(viewer, orderB, now);
+    const change = seen!.contracts[0].priceChange!;
+    expect(change).toMatchObject({ oldPriceCents: 65000, newPriceCents: 70000 });
+    await expect(portalDecidePriceChange(viewer, { orderId: orderB, changeId: change.id, confirm: true, shownPriceCents: 69000 })).rejects.toThrow(/inzwischen geändert/);
+
+    await Promise.all([1, 2].map(() => portalDecidePriceChange(viewer, { orderId: orderB, changeId: change.id, confirm: true, shownPriceCents: 70000 })));
+    await portalDecidePriceChange(viewer, { orderId: orderB, changeId: change.id, confirm: true, shownPriceCents: 70000 });
+    expect(await db.auditLog.count({ where: { action: "contract.price_confirmed", entityId: contractB } })).toBe(1);
+    const b = await db.contract.findUniqueOrThrow({ where: { id: contractB }, include: { priceChanges: true } });
+    expect(contractPriceAt(b, m(2))).toBe(65000);
+    expect(contractPriceAt(b, m(3))).toBe(70000);
+    expect((await period(contractB, 1)).priceCents).toBe(65000);
+    // Der Verlauf ist für alle am Auftrag lesbar: kein Betrag im Text.
+    const entry = await db.activity.findFirstOrThrow({ where: { orderId: orderB, title: { contains: "Preisänderung" } }, orderBy: { occurredAt: "desc" } });
+    expect(`${entry.title} ${entry.body}`).not.toMatch(/€|700|650/);
+  });
+
+  it("gibt Zusatzbudget im Portal frei – die zweite Freigabe ändert nichts mehr", async () => {
+    const next = await period(contractB, 1);
+    const request = await requestExtraBudget({ periodId: next.id, minutes: 60, reason: "Zusätzliche Anzeigengruppe" }, lead);
+    await budgetRight(false);
+    await expect(portalDecideExtraBudget(viewer, { orderId: orderB, requestId: request.id, approve: true })).rejects.toThrow(/andere Person/);
+    await expect(portalDecideExtraBudget({ ...viewer, contactId: customer.contactId, companyId: main.customer.company.id }, { orderId: main.orderId, requestId: request.id, approve: true })).rejects.toThrow(/nicht gefunden/);
+    await budgetRight(true);
+    const first = await portalDecideExtraBudget(viewer, { orderId: orderB, requestId: request.id, approve: true });
+    const again = await portalDecideExtraBudget(viewer, { orderId: orderB, requestId: request.id, approve: true });
+    expect(first.changed).toBe(true);
+    expect(again.changed).toBe(false);
+    expect((await period(contractB, 1)).extraApprovedMinutes).toBe(next.extraApprovedMinutes + 60);
+    expect(first.request).toMatchObject({ status: "APPROVED", decidedByName: viewer.name, method: "Kundenportal" });
   });
 });

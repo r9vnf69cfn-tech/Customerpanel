@@ -576,7 +576,9 @@ export async function commitImport(input: ImportInput & { skipFailed?: boolean }
       // Gleichzeitige Importe für dasselbe Konto laufen nacheinander.
       await tx.$queryRaw`SELECT id FROM "AdsAccount" WHERE id = ${input.accountId} FOR UPDATE`;
       const { preview, platform, companyId, accountName } = await buildPreview(tx, input);
-      if (preview.repeated) return { batchId: preview.repeated.batchId, repeated: true, imported: 0, updated: 0, unchanged: preview.rows.length, failed: preview.errors.length };
+      // Dieselbe Datei noch einmal: nichts zu tun – außer es wurden seither Tageswerte entfernt oder
+      // von Hand geändert. Dann stellt der Import sie wieder her, statt „unverändert“ zu melden.
+      if (preview.repeated && preview.counts.fresh + preview.counts.changed === 0) return { batchId: preview.repeated.batchId, repeated: true, imported: 0, updated: 0, unchanged: preview.rows.length, failed: preview.errors.length };
       if (preview.rows.length === 0) throw new ActionError("Die Datei enthält keine Zeile, die sich übernehmen lässt. Bitte die Zuordnung und den Fehlerbericht prüfen.");
       if (preview.errors.length && !input.skipFailed) throw new ActionError(`${preview.errors.length} ${preview.errors.length === 1 ? "Zeile ist" : "Zeilen sind"} fehlerhaft. Berichtigen Sie die Datei oder übernehmen Sie ausdrücklich nur die fehlerfreien Zeilen.`);
       const batch = await tx.importBatch.create({

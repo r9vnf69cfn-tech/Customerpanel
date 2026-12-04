@@ -1,4 +1,5 @@
 import "server-only";
+import { portalOrderScope, type PortalViewer } from "@/lib/access";
 import { audit, changedFields } from "@/lib/audit";
 import { addDays, addMonths, endOfMonth, formatDay, formatMonth, isWeekend, isoDay, startOfMonth, today } from "@/lib/dates";
 import { db, type Db, type Tx } from "@/lib/db";
@@ -100,7 +101,7 @@ export async function confirmPriceChange(input: { changeId: string; confirmedByN
       {
         type: "DECISION",
         title: `Preisänderung für ${contract.title} bestätigt`,
-        body: `${formatMoney(change.oldPriceCents)} → ${formatMoney(change.newPriceCents)} je Monat ab ${formatDay(change.effectiveFrom)}. Bestätigt von ${input.confirmedByName} (${input.method}).`,
+        body: `Das neue Honorar gilt ab ${formatDay(change.effectiveFrom)}. Bestätigt von ${input.confirmedByName} (${input.method}). Frühere Monate und ausgestellte Belege bleiben unverändert.`,
         companyId: contract.companyId,
         orderId: contract.orderId,
         authorUserId: actor.contactId ? null : actor.userId,
@@ -974,6 +975,101 @@ export async function endDueContracts(now: Date): Promise<number> {
     if (contract.orderItemId) await db.orderItem.update({ where: { id: contract.orderItemId }, data: { endDate: contract.endDate } });
   }
   return due.length;
+}
+
+// ── Kundenportal ────────────────────────────────────────────────────────────
+// Der Kunde sieht je Vertrag die vereinbarte Darstellung des Kontingents, den laufenden Zeitraum,
+// eine angefragte Zusatzfreigabe und eine angebotene Preisänderung. Entscheiden darf nur ein
+// Kontakt mit Budgetbefugnis in genau diesem Auftrag; nur er sieht auch das Honorar.
+
+export interface PortalCareContract {
+  id: string;
+  title: string;
+  status: string;
+  includedServices: string;
+  startDate: Date;
+  endDate: Date | null;
+  display: "HOURS" | "PERCENT" | "HIDDEN";
+  /** Laufender Zeitraum; null, wenn für diesen Monat keiner besteht. */
+  period: { periodStart: Date; periodEnd: Date; availableMinutes: number | null; usedMinutes: number; remainingMinutes: number | null; usedPct: number | null; extraApprovedMinutes: number; carriedOverMinutes: number; overrunExpected: boolean } | null;
+  pause: { fromDate: Date; toDate: Date } | null;
+  requests: ExtraBudgetRequest[];
+  /** Angebotene Preisänderung; Beträge nur für Kontakte mit Budgetbefugnis. */
+  priceChange: { id: string; effectiveFrom: Date; reason: string; oldPriceCents: number | null; newPriceCents: number | null } | null;
+  /** Bestätigter Preis, der künftig gilt (nur mit Budgetbefugnis). */
+  priceCents: number | null;
+}
+
+async function portalBudgetRight(viewer: PortalViewer, orderId: string): Promise<boolean | null> {
+  const order = await db.order.findFirst({ where: { id: orderId, ...portalOrderScope(viewer) }, select: { contacts: { where: { contactId: viewer.contactId, portalAccess: true }, select: { canApproveBudget: true } } } });
+  if (!order || !order.contacts[0]) return null;
+  return order.contacts[0].canApproveBudget;
+}
+
+/** Betreuung eines Auftrags aus Sicht des Kundenkontakts; null, wenn er den Auftrag nicht sehen darf. */
+export async function portalCare(viewer: PortalViewer, orderId: string, now: Date): Promise<{ mayDecide: boolean; contracts: PortalCareContract[] } | null> {
+  const mayDecide = await portalBudgetRight(viewer, orderId);
+  if (mayDecide === null) return null;
+  const [contracts, requests] = await Promise.all([
+    db.contract.findMany({ where: { orderId, companyId: viewer.companyId, status: { not: "DRAFT" } }, orderBy: { number: "asc" }, include: { priceChanges: true, pauses: true, periods: { where: { periodStart: { lte: now }, periodEnd: { gte: now } }, take: 1 } } }),
+    extraBudgetRequests(db, { orderId }),
+  ]);
+  const out: PortalCareContract[] = [];
+  for (const contract of contracts) {
+    const display = contract.portalDisplay === "PERCENT" || contract.portalDisplay === "HIDDEN" ? contract.portalDisplay : "HOURS";
+    const current = contract.periods[0] ?? null;
+    const usage = current ? await periodUsage(db, current.id, now) : null;
+    const pause = contract.pauses.find((p) => p.fromDate <= now && p.toDate >= now) ?? null;
+    const change = contract.priceChanges.find((c) => c.status === "PROPOSED") ?? null;
+    out.push({
+      id: contract.id,
+      title: contract.title,
+      status: contract.status,
+      includedServices: contract.includedServices,
+      startDate: contract.startDate,
+      endDate: contract.endDate,
+      display,
+      period: current && usage ? { periodStart: current.periodStart, periodEnd: current.periodEnd, availableMinutes: usage.availableMinutes, usedMinutes: usage.usedMinutes, remainingMinutes: usage.remainingMinutes, usedPct: usage.usedPct, extraApprovedMinutes: usage.extraApprovedMinutes, carriedOverMinutes: usage.carriedOverMinutes, overrunExpected: usage.overrunExpected } : null,
+      pause: pause ? { fromDate: pause.fromDate, toDate: pause.toDate } : null,
+      // Offene Anfragen immer; entschiedene nur des laufenden Zeitraums.
+      requests: requests.filter((r) => r.contractId === contract.id && r.status !== "WITHDRAWN" && (r.status === "OPEN" || r.periodId === current?.id)),
+      priceChange: change ? { id: change.id, effectiveFrom: change.effectiveFrom, reason: change.reason, oldPriceCents: mayDecide ? change.oldPriceCents : null, newPriceCents: mayDecide ? change.newPriceCents : null } : null,
+      priceCents: mayDecide ? contractPriceAt(contract, now) : null,
+    });
+  }
+  return { mayDecide, contracts: out };
+}
+
+async function portalBudgetDecider(viewer: PortalViewer, orderId: string): Promise<ContractActor> {
+  const right = await portalBudgetRight(viewer, orderId);
+  if (right === null) throw new ActionError("Der Auftrag wurde nicht gefunden.");
+  if (!right) throw new ActionError("Über das Budget dieses Auftrags entscheidet eine andere Person in Ihrem Unternehmen.");
+  return { userId: null, contactId: viewer.contactId, label: viewer.name };
+}
+
+/** Der Kunde gibt eine Anfrage über Zusatzbudget frei oder lehnt sie ab. Eine doppelte Freigabe wirkt einmal. */
+export async function portalDecideExtraBudget(viewer: PortalViewer, input: { orderId: string; requestId: string; approve: boolean; note?: string | null }) {
+  const actor = await portalBudgetDecider(viewer, input.orderId);
+  const request = (await extraBudgetRequests(db, { orderId: input.orderId })).find((r) => r.id === input.requestId);
+  if (!request) throw new ActionError("Die Anfrage wurde nicht gefunden.");
+  return decideExtraBudget({ requestId: request.id, approve: input.approve, decidedByName: viewer.name, method: "Kundenportal", note: input.note ?? null }, actor);
+}
+
+/**
+ * Der Kunde bestätigt eine angebotene Preisänderung oder lehnt sie ab. Bestätigt wird genau der
+ * Preis, der ihm angezeigt wurde; eine zweite Bestätigung ändert nichts mehr.
+ */
+export async function portalDecidePriceChange(viewer: PortalViewer, input: { orderId: string; changeId: string; confirm: boolean; shownPriceCents?: number | null; note?: string | null }) {
+  const actor = await portalBudgetDecider(viewer, input.orderId);
+  const change = await db.contractPriceChange.findFirst({ where: { id: input.changeId, contract: { orderId: input.orderId, companyId: viewer.companyId } }, select: { id: true, status: true, newPriceCents: true } });
+  if (!change) throw new ActionError("Die Preisänderung wurde nicht gefunden.");
+  if (!input.confirm) {
+    if (change.status === "REJECTED") return change;
+    await rejectPriceChange({ changeId: change.id, note: input.note?.trim() ? `Vom Kunden im Portal abgelehnt: ${input.note.trim()}` : "Vom Kunden im Portal abgelehnt." }, actor);
+    return change;
+  }
+  if (change.status === "PROPOSED" && input.shownPriceCents !== change.newPriceCents) throw new ActionError("Der angebotene Preis hat sich inzwischen geändert. Bitte laden Sie die Seite neu und prüfen Sie ihn erneut.");
+  return confirmPriceChange({ changeId: change.id, confirmedByName: viewer.name, method: "Kundenportal", note: input.note ?? null }, actor);
 }
 
 export type { Tx };

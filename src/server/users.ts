@@ -361,3 +361,59 @@ export async function saveInboxPrefs(userId: string, prefs: InboxPrefs, client: 
 }
 
 export { parseInboxPrefs, type InboxPrefs };
+
+// ───────────────────────── Sicherheit des eigenen Kontos ─────────────────────────
+
+export type AccountEvent = "password_changed" | "two_factor_enabled" | "two_factor_disabled" | "backup_codes_renewed";
+
+const ACCOUNT_EVENT_TEXT: Record<AccountEvent, string> = {
+  password_changed: "hat das eigene Passwort geändert",
+  two_factor_enabled: "hat die Anmeldung in zwei Schritten eingerichtet",
+  two_factor_disabled: "hat die Anmeldung in zwei Schritten abgeschaltet",
+  backup_codes_renewed: "hat neue Wiederherstellungscodes erzeugt",
+};
+
+/** Hält eine Änderung an der Anmeldung des eigenen Kontos im Protokoll fest – ohne Passwort, Geheimnis oder Codes. */
+export async function recordAccountEvent(user: { id: string; name: string }, event: AccountEvent, client: Db = db): Promise<void> {
+  const twoFactor = event === "two_factor_enabled" ? { before: { twoFactorEnabled: false }, after: { twoFactorEnabled: true } } : event === "two_factor_disabled" ? { before: { twoFactorEnabled: true }, after: { twoFactorEnabled: false } } : {};
+  await audit({ actorUserId: user.id, actorLabel: user.name, action: `user.${event}`, entityType: "User", entityId: user.id, summary: `${user.name} ${ACCOUNT_EVENT_TEXT[event]}`, ...twoFactor }, client);
+}
+
+export interface DeviceSession {
+  id: string;
+  createdAt: Date;
+  lastUsedAt: Date;
+  expiresAt: Date;
+  ipAddress: string | null;
+  /** Lesbare Bezeichnung aus der Browserkennung, z. B. „Chrome unter Windows“. */
+  device: string;
+}
+
+/** Macht aus der Browserkennung eine kurze Bezeichnung. Unbekanntes bleibt „Unbekanntes Gerät“. */
+export function describeDevice(userAgent: string | null | undefined): string {
+  const ua = userAgent ?? "";
+  if (!ua) return "Unbekanntes Gerät";
+  const browser = /Edg\//.test(ua) ? "Edge" : /OPR\//.test(ua) ? "Opera" : /Firefox\//.test(ua) ? "Firefox" : /Chrome\//.test(ua) ? "Chrome" : /Safari\//.test(ua) ? "Safari" : null;
+  const system = /iPhone/.test(ua) ? "iPhone" : /iPad/.test(ua) ? "iPad" : /Android/.test(ua) ? "Android" : /Windows/.test(ua) ? "Windows" : /Mac OS X|Macintosh/.test(ua) ? "macOS" : /Linux/.test(ua) ? "Linux" : null;
+  if (browser && system) return `${browser} unter ${system}`;
+  return browser ?? system ?? "Unbekanntes Gerät";
+}
+
+/** Laufende Anmeldungen eines Kontos, die zuletzt benutzte zuerst. Das Sitzungskennzeichen wird nie herausgegeben. */
+export async function listDeviceSessions(userId: string, now: Date = new Date(), client: Db = db): Promise<DeviceSession[]> {
+  const rows = await client.session.findMany({ where: { userId, expiresAt: { gt: now } }, orderBy: { updatedAt: "desc" }, take: 50, select: { id: true, createdAt: true, updatedAt: true, expiresAt: true, ipAddress: true, userAgent: true } });
+  return rows.map((row) => ({ id: row.id, createdAt: row.createdAt, lastUsedAt: row.updatedAt, expiresAt: row.expiresAt, ipAddress: row.ipAddress || null, device: describeDevice(row.userAgent) }));
+}
+
+/** Meldet ein Gerät ab. Es zählt nur eine Sitzung des eigenen Kontos; die gerade benutzte endet über „Abmelden“. */
+export async function revokeDeviceSession(input: { userId: string; sessionId: string; currentSessionId: string | null }): Promise<{ changed: boolean }> {
+  if (input.currentSessionId && input.sessionId === input.currentSessionId) throw new ActionError("Das ist das Gerät, an dem Sie gerade arbeiten. Melden Sie sich hier über das Menü oben rechts ab.");
+  const removed = await db.session.deleteMany({ where: { id: input.sessionId, userId: input.userId } });
+  return { changed: removed.count > 0 };
+}
+
+/** Meldet alle anderen Geräte ab; die gerade benutzte Sitzung bleibt. */
+export async function revokeOtherDeviceSessions(input: { userId: string; currentSessionId: string }): Promise<{ removed: number }> {
+  const removed = await db.session.deleteMany({ where: { userId: input.userId, id: { not: input.currentSessionId } } });
+  return { removed: removed.count };
+}

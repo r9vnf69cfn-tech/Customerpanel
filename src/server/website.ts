@@ -701,3 +701,100 @@ export function openContentPoints(page: { contentFields: unknown; contents: { fi
   }
   return { missing, drafts, revise };
 }
+
+// ── Meilensteine der Website ───────────────────────────────────────────────
+
+/**
+ * Die sieben Abschnitte einer Website-Erstellung. `keys` nennt die Kennungen, unter denen ein
+ * Meilenstein der Leistung zu diesem Abschnitt gehört (Vorlagen verwenden teils ältere Kennungen).
+ */
+export const WEBSITE_STAGES = [
+  { key: "structure", title: "Struktur", keys: ["structure", "sitemap"] },
+  { key: "design", title: "Design", keys: ["design"] },
+  { key: "build", title: "Umsetzung", keys: ["build"] },
+  { key: "content_review", title: "Inhaltsprüfung", keys: ["content_review", "content"] },
+  { key: "acceptance", title: "Abnahme", keys: ["acceptance"] },
+  { key: "launch", title: "Launch", keys: ["launch"] },
+  { key: "handover", title: "Übergabe", keys: ["handover"] },
+] as const;
+
+export type WebsiteStageKey = (typeof WEBSITE_STAGES)[number]["key"];
+
+export interface WebsiteStage {
+  key: WebsiteStageKey;
+  title: string;
+  milestone: { id: string; title: string; plannedDate: Date | null; baselineDate: Date | null; doneAt: Date | null } | null;
+  done: boolean;
+  /** Was die Daten über den Abschnitt sagen, z. B. „4 von 6 Seiten freigegeben“ – `null`, wenn es dazu nichts Messbares gibt. */
+  signal: string | null;
+}
+
+/** Stand der sieben Abschnitte: der Meilenstein (Termin, erreicht) und was die Daten dazu sagen. */
+export async function websiteStages(orderItemId: string, client: Db = db): Promise<WebsiteStage[]> {
+  const [milestones, pages, readiness] = await Promise.all([
+    client.milestone.findMany({ where: { orderItemId, status: { not: "CANCELLED" }, key: { not: null } }, orderBy: { sortOrder: "asc" } }),
+    client.sitePage.findMany({ where: { orderItemId, ...ACTIVE_PAGE }, select: { designStatus: true, contentStatus: true, acceptanceStatus: true } }),
+    launchReadiness(orderItemId, client),
+  ]);
+  const n = pages.length;
+  const of = (count: number, word: string) => (n === 0 ? null : `${count} von ${n} ${n === 1 ? "Seite" : "Seiten"} ${word}`);
+  const signals: Record<WebsiteStageKey, string | null> = {
+    structure: n === 0 ? "Noch keine Seite im Inventar" : `${n} ${n === 1 ? "Seite" : "Seiten"} im Inventar`,
+    design: of(pages.filter((p) => p.designStatus === "APPROVED").length, "freigegeben"),
+    build: null,
+    content_review: of(pages.filter((p) => p.contentStatus === "COMPLETE").length, "mit vollständigem Inhalt"),
+    acceptance: of(pages.filter((p) => p.acceptanceStatus === "ACCEPTED").length, "abgenommen"),
+    launch: readiness.release ? "Launch freigegeben" : readiness.total === 0 ? "Keine Prüfliste" : `${readiness.passed + readiness.notApplicable} von ${readiness.total} Prüfpunkten erledigt`,
+    handover: null,
+  };
+  return WEBSITE_STAGES.map((stage) => {
+    const m = milestones.find((x) => (stage.keys as readonly string[]).includes(x.key ?? "")) ?? null;
+    return { key: stage.key, title: stage.title, milestone: m ? { id: m.id, title: m.title, plannedDate: m.plannedDate, baselineDate: m.baselineDate, doneAt: m.doneAt } : null, done: m?.status === "DONE", signal: signals[stage.key] };
+  });
+}
+
+async function stageMilestone(orderItemId: string, stageKey: string, actor: SiteActor) {
+  const stage = WEBSITE_STAGES.find((s) => s.key === stageKey);
+  if (!stage) throw new ActionError("Diesen Abschnitt gibt es nicht.");
+  const item = await websiteItem(orderItemId);
+  const milestone = await db.$transaction(async (tx) => {
+    // Zeilensperre auf der Leistung: Zwei gleichzeitige Aufrufe legen den Meilenstein nur einmal an.
+    await tx.$queryRaw`SELECT id FROM "OrderItem" WHERE id = ${item.id} FOR UPDATE`;
+    const existing = await tx.milestone.findFirst({ where: { orderItemId: item.id, key: { in: [...stage.keys] }, status: { not: "CANCELLED" } }, orderBy: { sortOrder: "asc" } });
+    if (existing) return existing;
+    const last = await tx.milestone.findFirst({ where: { orderId: item.orderId }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true } });
+    const created = await tx.milestone.create({ data: { orderId: item.orderId, orderItemId: item.id, key: stage.key, title: stage.title, sortOrder: (last?.sortOrder ?? -1) + 1 } });
+    await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "website.stage.created", entityType: "Milestone", entityId: created.id, summary: `Meilenstein „${stage.title}“ für die Website angelegt`, companyId: item.order.companyId, orderId: item.orderId }, tx);
+    return created;
+  });
+  return { stage, item, milestone };
+}
+
+/** Setzt oder ändert den Termin eines Abschnitts. Fehlt der Meilenstein, entsteht er – genau einmal. */
+export async function planWebsiteStage(input: { orderItemId: string; stage: string; plannedDate: Date | null }, actor: SiteActor) {
+  const { stage, item, milestone } = await stageMilestone(input.orderItemId, input.stage, actor);
+  if (milestone.status === "DONE") throw new ActionError(`„${stage.title}“ ist bereits erreicht. Der Termin lässt sich nicht mehr ändern.`);
+  if (isoDay(milestone.plannedDate) === isoDay(input.plannedDate)) return { milestone, changed: false };
+  const updated = await db.milestone.update({ where: { id: milestone.id }, data: { plannedDate: input.plannedDate, ...(milestone.baselineDate || !input.plannedDate ? {} : { baselineDate: input.plannedDate }) } });
+  await audit({ actorUserId: actor.userId, actorLabel: actor.label, action: "website.stage.planned", entityType: "Milestone", entityId: milestone.id, summary: `Termin für „${stage.title}“: ${input.plannedDate ? isoDay(input.plannedDate) : "offen"}`, before: { plannedDate: milestone.plannedDate }, after: { plannedDate: input.plannedDate }, companyId: item.order.companyId, orderId: item.orderId });
+  return { milestone: updated, changed: true };
+}
+
+/**
+ * Vermerkt einen Abschnitt als erreicht oder öffnet ihn wieder. Der Launch gilt erst als erreicht,
+ * wenn er über die Prüfliste freigegeben ist. Abrechnung und Verlauf übernimmt die allgemeine
+ * Meilensteinfunktion – derselbe Weg wie im Reiter „Aufgaben“.
+ */
+export async function setWebsiteStageDone(input: { orderItemId: string; stage: string; done: boolean }, actor: SiteActor): Promise<{ changed: boolean }> {
+  const { stage, milestone } = await stageMilestone(input.orderItemId, input.stage, actor);
+  const { completeMilestone, reopenMilestone } = await import("@/server/tasks");
+  if (!input.done) {
+    if (milestone.status !== "DONE") return { changed: false };
+    await reopenMilestone(milestone.id, actor);
+    return { changed: true };
+  }
+  if (milestone.status === "DONE") return { changed: false };
+  if (stage.key === "launch" && !(await launchReadiness(input.orderItemId)).release) throw new ActionError("Der Launch ist noch nicht freigegeben. Geben Sie ihn zuerst über die Prüfliste frei.");
+  const result = await completeMilestone({ milestoneId: milestone.id }, actor);
+  return { changed: result.changed };
+}
