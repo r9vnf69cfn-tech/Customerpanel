@@ -91,7 +91,7 @@ async function canLogIn(email) {
 
   // ── Offboarding Kunde ─────────────────────────────────────────────────────
   await go(page, `${DATA}/offboarding`);
-  await page.click("li:has-text('Lindgrün') a:has-text('Prüfliste öffnen')");
+  await page.click("li:has-text('Lindgrün') a");
   await page.waitForURL(/kunde=/);
   check((await page.locator("text=Alle Portalzugänge sperren").count()) === 0, "Vor Beginn bietet die Prüfliste keine Schritte an");
   await page.click("button:has-text('Offboarding beginnen')");

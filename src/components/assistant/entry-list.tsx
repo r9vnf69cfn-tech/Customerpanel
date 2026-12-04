@@ -31,7 +31,7 @@ export function EntryGroupList({ group, showAmounts }: { group: EntryGroup; show
         <ul className="mt-2 divide-y divide-line">
           {group.entries.map((entry) => (
             <li key={entry.id} className={`grid gap-x-5 gap-y-1 py-2.5 sm:grid-cols-[5.5rem_minmax(0,1fr)_minmax(0,13rem)] ${hasCents ? "lg:grid-cols-[5.5rem_minmax(0,1fr)_7rem_minmax(0,13rem)]" : ""}`}>
-              <p className="num text-sm text-ink-mute sm:pt-0.5">{entry.day ? formatDay(entry.day) : <span aria-hidden="true">–</span>}</p>
+              <p className={`num text-sm text-ink-mute sm:pt-0.5 ${entry.day ? "" : "hidden sm:block"}`}>{entry.day ? formatDay(entry.day) : <span aria-hidden="true">–</span>}</p>
               <div className="min-w-0">
                 <p className="text-base text-ink [overflow-wrap:anywhere]">{entry.text}</p>
                 {entry.detail && <p className="mt-0.5 text-sm text-ink-soft [overflow-wrap:anywhere]">{entry.detail}</p>}

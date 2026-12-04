@@ -29,11 +29,13 @@ export interface NoteSuggestion {
 
 const EXTRA = /\b(zusätzlich\w*|extra|zusatz\w*|mehraufwand|nicht (im|teil des|teil vom) (angebot|umfang|auftrag)\w*|außerhalb des (angebots|umfangs|auftrags)|über den umfang hinaus|darüber hinaus|obendrauf|nachtrag\w*|kostet (das )?extra|weitere[rsn]? (unter)?seiten?|neue (unter)?seite)\b/i;
 const VERBS = [
-  "schick", "send", "liefer", "prüf", "klär", "erstell", "anpass", "pass", "änder", "einricht", "richt", "nachreich", "reich", "vorbereit", "bereit", "abstimm", "stimm", "einbau", "bau", "korrigier", "hochlad", "lad", "anleg", "leg", "meld", "nachfass", "fass", "anruf", "ruf", "zeig",
-  "überarbeit", "ergänz", "austausch", "tausch", "test", "plan", "buch", "schreib", "formulier", "übergeb", "einhol", "hol", "bestell", "aktualisier", "umsetz", "setz", "fertigstell", "stell", "erinner", "besorg", "organisier", "recherchier", "vereinbar", "freischalt", "schalt", "übernehm", "übernimm", "kümmer", "mach", "gib", "geb", "bring", "frag",
+  "schick", "send", "liefer", "prüf", "klär", "erstell", "anpass", "änder", "einricht", "richt", "nachreich", "einreich", "vorbereit", "abstimm", "einbau", "bau", "korrigier", "hochlad", "lad", "anleg", "leg", "meld", "nachfass", "fass", "anruf", "ruf", "zeig",
+  "überarbeit", "ergänz", "austausch", "tausch", "test", "plan", "buch", "schreib", "formulier", "übergeb", "einhol", "hol", "bestell", "aktualisier", "umsetz", "setz", "fertigstell", "stell", "erinner", "besorg", "organisier", "recherchier", "vereinbar", "freischalt", "schalt", "übernehm", "übernimm", "kümmer", "mach", "bring", "frag",
 ];
+// Trennbare Vorsilben: „anfragen“, „zurückrufen“, „nachliefern“.
+const PREFIX = "(?:an|ab|auf|aus|ein|nach|vor|zu|zurück|um|durch|weiter|bereit|frei|hoch)?";
 // Verben stehen klein – außer am Satzanfang als Grundform („Prüfen, ob …“). So bleiben Hauptwörter wie „Plan“ oder „Test“ außen vor.
-const VERB_INSIDE = new RegExp(`(?<![\\p{L}])(${VERBS.join("|")})(e|en|t|st|et|te|ten|n)?(?![\\p{L}])`, "u");
+const VERB_INSIDE = new RegExp(`(?<![\\p{L}])${PREFIX}(${VERBS.join("|")})(e|en|t|st|et|te|ten|n)?(?![\\p{L}])`, "u");
 const VERB_START = new RegExp(`^(${VERBS.map((v) => v.charAt(0).toUpperCase() + v.slice(1)).join("|")})(en|n)(?![\\p{L}])`, "u");
 const findVerb = (sentence: string) => sentence.match(VERB_START) ?? sentence.match(VERB_INSIDE);
 const MARKER = /\b(todo|to do|aufgabe|muss|müssen|soll|sollen|sollte|bitte|bis (zum|spätestens|ende|montag|dienstag|mittwoch|donnerstag|freitag|morgen|übermorgen|nächste)|wir (kümmern|übernehmen|liefern|schicken|prüfen|klären)|kunde (schickt|liefert|sendet|klärt|prüft|gibt|meldet|reicht))\b/i;
@@ -100,7 +102,8 @@ export function suggestFromNotes(notes: string, today: Date = currentDay()): Not
     const verb = findVerb(sentence);
     const marker = sentence.match(MARKER);
     const due = findDueDate(sentence, today);
-    if (!extra && !verb && !marker) {
+    const deadline = due && /\b(bis|spätestens)\b/i.test(sentence);
+    if (!extra && !verb && !marker && !deadline) {
       ignored++;
       continue;
     }
@@ -112,6 +115,7 @@ export function suggestFromNotes(notes: string, today: Date = currentDay()): Not
     if (extra) reasons.push(`Hinweis auf Zusatzleistung: „${extra[0]}“`);
     else if (verb) reasons.push(`Handlungsverb „${verb[0]}“`);
     else if (marker) reasons.push(`Formulierung „${marker[0]}“`);
+    else reasons.push("Satz mit Frist");
     if (due) reasons.push(`Frist ${isoDay(due).split("-").reverse().join(".")}`);
     out.push({ id: `v${out.length + 1}`, kind: extra ? "CHANGE" : "TASK", title, origin: sentence.slice(0, 1000), dueDate: due ? isoDay(due) : null, reason: reasons.join(" · "), customerSide: CUSTOMER.test(sentence) });
     if (out.length >= 40) break;

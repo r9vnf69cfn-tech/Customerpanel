@@ -6,6 +6,7 @@ import { loadAgency } from "@/lib/settings";
 import { ruleDefinition, ruleSteps, runScheduledTriggers } from "@/server/automation";
 import { dueReminders, refreshDueBillables } from "@/server/billing";
 import { closeEndedPeriods, runMonthly } from "@/server/contracts";
+import { creativeSupplyAlerts } from "@/server/creatives";
 import { INTEGRATION_KEYS, redact, syncDueAdsAccounts, type AdsClient, type AdsKey, type SchedulerStep } from "@/server/integrations";
 import { deliverPending } from "@/server/mail";
 import { notifyMany } from "@/server/notify";
@@ -114,6 +115,23 @@ export async function runTick(now: Date = new Date(), opts: TickOptions = {}): P
       await notifyMany(users.map((u) => u.id), { type: "SYSTEM", title: `${plural(due.length, "Zahlungserinnerung", "Zahlungserinnerungen")} fällig`, body: due.slice(0, 3).map((d) => `${d.number} (${d.company})`).join(", "), link: "/finanzen/mahnungen", groupKey: `reminders-due:${key}` });
       reminderNoticeDay = key;
       return `${plural(due.length, "Zahlungserinnerung", "Zahlungserinnerungen")} fällig – Buchhaltung informiert. Versendet wird von Hand unter Finanzen → Mahnungen.`;
+    });
+
+    await run("creatives", "Motivbestand und Nutzungsrechte", async () => {
+      const orders = await creativeSupplyAlerts(day);
+      if (orders.length === 0) return "Kein Auftrag mit zu wenigen Motiven oder auslaufenden Nutzungsrechten.";
+      const key = day.toISOString().slice(0, 10);
+      let told = 0;
+      for (const o of orders) {
+        if (!o.leadUserId) continue;
+        // Einmal je Auftrag und Tag – auch wenn der Hinweis schon gelesen wurde.
+        const groupKey = `creative-supply:${o.orderId}:${key}`;
+        const seen = await db.notification.findFirst({ where: { userId: o.leadUserId, groupKey }, select: { id: true } });
+        if (seen) continue;
+        await notifyMany([o.leadUserId], { type: "SYSTEM", title: `${o.number}: ${o.alerts[0].title}`, body: o.alerts.length > 1 ? `und ${plural(o.alerts.length - 1, "weiterer Hinweis", "weitere Hinweise")} · ${o.company}` : o.company, link: `/auftraege/${o.orderId}/meta-ads`, groupKey });
+        told += 1;
+      }
+      return `${plural(orders.length, "Auftrag", "Aufträge")} mit Hinweisen, ${told ? `${told} heute neu gemeldet` : "heute bereits gemeldet"}.`;
     });
 
     await run("mail", "E-Mail-Versand", async () => {

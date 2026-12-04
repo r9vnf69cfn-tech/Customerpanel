@@ -85,8 +85,9 @@ const AMOUNT = /\d[\d.]*,\d{2}\s?€/;
   await page.goto(new URL(taskHref, page.url()).toString());
   check((await page.locator("main").innerText()).includes(taskTitle), "Die Aufgabe steht in den Aufgaben des Auftrags");
   await page.goto(new URL(changeHref, page.url()).toString());
-  const scopeText = await page.locator("main").innerText();
-  check(scopeText.includes(`Karriere-Seite ${stamp}`) && /Entwurf/.test(scopeText), "Der Nachtrag steht als Entwurf im Umfang");
+  const draft = page.locator(`#${changeHref.split("#")[1]}`);
+  const draftValues = await draft.locator("input, textarea").evaluateAll((fields) => fields.map((f) => f.value).join("\n"));
+  check(draftValues.includes(`Karriere-Seite ${stamp}`) && (await draft.locator("button:has-text('Entwurf speichern')").count()) === 1, "Der Nachtrag steht als Entwurf im Umfang (nicht angeboten)");
 
   // Abschluss / Vorlage
   await go(page, `/assistent?auftrag=${orderId}&thema=abschluss`);

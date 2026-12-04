@@ -122,7 +122,7 @@ export async function startCheck(user: SessionUser, orderId: string): Promise<St
     }
     const vague = item.deliverables.filter((d) => isVagueTitle(d.title));
     if (vague.length) add("liefergegenstaende", `unklar-${item.id}`, false, `„${item.title}“: ${vague.length === 1 ? "ein Liefergegenstand ist" : `${vague.length} Liefergegenstände sind`} unklar benannt.`, vague.map((d) => `„${d.title}“`).join(", "), umfang);
-    else add("liefergegenstaende", `klar-${item.id}`, true, `„${item.title}“: ${item.deliverables.length} Liefergegenstand${item.deliverables.length === 1 ? "" : "e"} benannt.`, null, umfang);
+    else add("liefergegenstaende", `klar-${item.id}`, true, `„${item.title}“: ${item.deliverables.length} ${item.deliverables.length === 1 ? "Liefergegenstand" : "Liefergegenstände"} benannt.`, null, umfang);
     if (item.includedRevisions === 0) add("liefergegenstaende", `korrektur-${item.id}`, false, `„${item.title}“: Die Zahl der Korrekturrunden ist nicht geregelt.`, "Ohne Regelung ist offen, ab wann Änderungen ein Nachtrag sind.", umfang);
   }
   if (projectItems.length > 0 && !order.targetDate) add("liefergegenstaende", "zieltermin", false, "Für das Projekt ist kein Zieltermin festgelegt.", null, { href: base, hrefLabel: "Kopfdaten des Auftrags" });

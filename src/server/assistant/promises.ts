@@ -2,7 +2,7 @@ import "server-only";
 import { redactEntry, seesAmounts } from "@/lib/activity-view";
 import { formatDay, toDay, today as currentDay } from "@/lib/dates";
 import { db } from "@/lib/db";
-import { BILLING_MODE, CHANGE_STATUS } from "@/lib/labels";
+import { BILLING_MODE } from "@/lib/labels";
 import { hasPermission } from "@/lib/permissions";
 import type { SessionUser } from "@/lib/session";
 import { changeNet } from "@/server/changes";
@@ -154,7 +154,7 @@ export async function customerPromises(user: SessionUser, ctx: AssistantContext,
     text: `${c.number} ${excerpt(user, c.title) ?? ""}`.trim(),
     detail: excerpt(user, c.addition),
     day: c.confirmedAt ? toDay(c.confirmedAt) : c.offeredAt ? toDay(c.offeredAt) : null,
-    note: c.status === "CONFIRMED" ? "bestätigt" : `${CHANGE_STATUS.OFFERED.label.toLowerCase()} – noch nicht verbindlich`,
+    note: c.status === "CONFIRMED" ? "bestätigt" : "liegt beim Kunden – noch nicht verbindlich",
     tone: c.status === "CONFIRMED" ? "ok" : "warn",
     cents: amounts ? changeNet(c) : null,
     source: { label: `Nachtrag ${c.number}`, href: `/auftraege/${c.orderId}/umfang#nachtrag-${c.id}` },

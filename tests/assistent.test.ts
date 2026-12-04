@@ -222,7 +222,12 @@ describe("Assistent – Vorschläge aus Notizen", () => {
     expect(suggestions[0].reason).toContain("Handlungsverb „schicken“");
     expect(suggestions[1].reason).toContain("zusätzlich");
     expect(suggestions[3].customerSide).toBe(true);
-    expect(suggestFromNotes("Alles in Ordnung.\nSchönes Gespräch.", monday)).toEqual({ suggestions: [], ignored: 2 });
+    expect(suggestFromNotes("Alles in Ordnung.\nSchönes Gespräch.\nDas passt und es gibt nichts Neues.", monday)).toEqual({ suggestions: [], ignored: 3 });
+    // Trennbare Verben und reine Fristen.
+    expect(suggestFromNotes("Teamfotos beim Kunden anfragen\nFreigabe der Startseite bis 14.12.", monday).suggestions.map((s) => [s.kind, s.dueDate, s.reason])).toEqual([
+      ["TASK", null, "Handlungsverb „anfragen“"],
+      ["TASK", "2026-12-14", "Satz mit Frist · Frist 14.12.2026"],
+    ]);
   });
 
   it("legt erst bei der Übernahme etwas an – genau einmal, intern und als Entwurf", async () => {

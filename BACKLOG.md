@@ -60,6 +60,8 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Meta Ads: Motive nach Station mit dem echten Bild, Varianten, Formate Feed/Story/Reel, Vorlage ins Freigabecenter, Creator und Nutzungsrechte, Testkalender, Nachschub, Ergebnisse neben dem Motiv | ja | `tests/meta-ads.test.ts` (Abnahme 5, vier Anzeigen), `e2e/meta-ads.cjs` |
 | Website: Seiteninventar, Inhalte je Unterseite (Kunde liefert im Portal, Rückmeldung je Feld), Abschnitte und Meilensteine, Launch-Prüfliste mit Freigabe; Support-Tickets intern und im Portal mit Einstufung (Fehler, enthaltene Wartung, Zusatzleistung); Pflegeübersicht mit Verlängerungen | ja | `tests/website.test.ts`, `tests/support.test.ts`, `e2e/website.cjs` |
 | Berichte: Kundenberichte aus Projektdaten mit Quelle, Zeitraum und Datenstand, Ereignisse, bewusste Veröffentlichung mit festgehaltenem Stand, Portal und PDF; Wochen- und Monatsupdates; Agenturauswertung mit Sprung in die Vorgänge | ja | `tests/berichte.test.ts`, `e2e/berichte.cjs` |
+| Regeln und Integrationen: Regeln ändern, am Auftrag testen (ohne Wirkung), pausieren, Protokoll mit Wiederholung; Zeitgeber mit Sperre (`POST /api/cron/tick`); E-Mail-Versand mit Verbindungsprüfung und ehrlichem Stand; eingehende E-Mails (`POST /api/inbound/email`) mit Zuordnung; Werbekonten-Abruf nur mit Zugangsdaten | ja | `tests/regeln.test.ts`, `tests/eingang-email.test.ts`, `e2e/regeln.cjs` |
+| Vorlagen: Entwurf → Test → Veröffentlichung mit Vergleich und Fassungsliste; laufende Aufträge behalten ihre Fassung, gezielte Übernahme mit Vorschau; Verbesserungsvorschläge aus abgeschlossenen Aufträgen; E-Mail-Vorlagen mit Platzhalterprüfung und Test-E-Mail | ja | `tests/vorlagen.test.ts` (Abnahme 14), `e2e/vorlagen.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -70,11 +72,13 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## Offen
 
-- Etappe 4: Regeln, Integrationen, Zeitgeber, eingehende
-  E-Mails · Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Daten (Kundenexport,
+- Etappe 4: Assistent · Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
 - Bekannte Lücken im Umgesetzten: Einladung ins
   Portal direkt beim Angebotsversand · Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
-- Abschluss: Abnahmetest 14 · Browserdurchlauf der fünf Kernansichten ·
+- Nicht gegen echte Dienste geprüft (brauchen Zugangsdaten): Abruf bei Google Ads und Meta
+  (API-Version angenommen), SMTP-Versand im Echtbetrieb, Postfach-Webhook. GA4, Search Console
+  und Kalender sind nicht angebunden und werden so angezeigt.
+- Abschluss: Browserdurchlauf der fünf Kernansichten ·
   Start- und Betriebsanleitung · Produktionsbuild
