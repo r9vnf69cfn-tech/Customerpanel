@@ -18,3 +18,5 @@ e2e/.artifacts/
 .DS_Store
 npm-debug.log*
 scripts/probe/
+# Dateispeicher der Tests
+storage-test/

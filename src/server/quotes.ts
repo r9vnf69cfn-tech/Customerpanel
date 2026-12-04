@@ -130,7 +130,7 @@ export async function addServiceItem(input: { versionId: string; serviceId: stri
     assertDraft(version);
     const data = await itemFromService(tx, { serviceId: input.serviceId, companyId: version.quote.companyId, priceDate: version.priceDate, quantityMilli: input.quantityMilli });
     // In einer Variantengruppe ist genau eine Möglichkeit vorgewählt: die erste.
-    if (data.optionGroup) data.selected = !version.items.some((i) => i.optionGroup === data.optionGroup && i.selected);
+    if (data.optionGroup) data.selected = !data.isOptional && !version.items.some((i) => i.optionGroup === data.optionGroup && i.selected);
     const item = await tx.quoteItem.create({ data: { ...data, quoteVersionId: version.id, sortOrder: version.items.length } });
     // Zahlungsplan der ersten einmaligen Leistung übernehmen, solange keiner festgelegt ist.
     if (parsePaymentPlan(version.paymentPlan).length === 0 && data.billing === "ONE_TIME") {
@@ -159,8 +159,9 @@ export async function addPackage(input: { versionId: string; packageId: string }
       const isOptional = entry.isOptional || !!data.isOptional;
       let selected = !isOptional;
       if (optionGroup) {
-        selected = !chosenGroups.has(optionGroup);
-        chosenGroups.add(optionGroup);
+        // Pflichtvariante: die erste ist vorgewählt. Optionale Variante: nichts ist vorgewählt.
+        selected = !isOptional && !chosenGroups.has(optionGroup);
+        if (selected) chosenGroups.add(optionGroup);
       }
       await tx.quoteItem.create({ data: { ...data, quoteVersionId: version.id, sortOrder: sort++, discountBp: entry.discountBp, isOptional, optionGroup, selected } });
       if (plan.length === 0 && data.billing === "ONE_TIME") {
