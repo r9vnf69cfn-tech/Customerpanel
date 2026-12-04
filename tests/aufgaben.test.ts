@@ -336,7 +336,7 @@ describe("Terminverschiebung", () => {
     expect(await planning()).toBe(before);
 
     // Meilensteine derselben Leistung ab dem verschobenen rücken mit; frühere und die der anderen Leistung bleiben.
-    expect(preview.milestones.map((m) => m.title)).toEqual(["Inhalte vollständig", "Umsetzung abgeschlossen", "Launch"]);
+    expect(preview.milestones.map((m) => m.title)).toEqual(["Inhalte vollständig", "Umsetzung abgeschlossen", "Abnahme", "Launch", "Übergabe"]);
     for (const m of preview.milestones) expect(isoDay(m.to)).toBe(plus(m.from));
     // Offene Aufgaben dieser Meilensteine und alles, was – auch mittelbar – davon abhängt.
     expect(preview.tasks.map((t) => t.title)).toEqual([
@@ -349,14 +349,14 @@ describe("Terminverschiebung", () => {
     ]);
     for (const t of preview.tasks) expect(isoDay(t.to)).toBe(plus(t.from));
     // Zieltermin und geplante Schlussrechnung folgen dem letzten Meilenstein der Leistung.
-    const launch = preview.milestones[2];
-    expect(isoDay(preview.targetDate?.from ?? null)).toBe(isoDay(launch.from));
-    expect(isoDay(preview.targetDate?.to ?? null)).toBe(isoDay(launch.to));
+    const last = preview.milestones[preview.milestones.length - 1];
+    expect(isoDay(preview.targetDate?.from ?? null)).toBe(isoDay(last.from));
+    expect(isoDay(preview.targetDate?.to ?? null)).toBe(isoDay(last.to));
     expect(preview.billables).toHaveLength(1);
     expect(preview.billables[0]).toMatchObject({ title: "Schlussrechnung – Website mit sechs Unterseiten", netCents: 336000 });
-    expect(isoDay(preview.billables[0].from)).toBe(isoDay(launch.from));
-    expect(isoDay(preview.billables[0].to)).toBe(isoDay(launch.to));
-    // Der Kunde sieht zwei der drei Termine – darauf weist die Vorschau hin.
+    expect(isoDay(preview.billables[0].from)).toBe(isoDay(last.from));
+    expect(isoDay(preview.billables[0].to)).toBe(isoDay(last.to));
+    // Der Kunde sieht vier der fünf Termine – darauf weist die Vorschau hin.
     expect(preview.notes.some((note) => note.includes("für den Kunden sichtbar"))).toBe(true);
     // Auslastung: nur zugewiesene Aufgaben, je Person die Wochen der alten und der neuen Fristen.
     expect(preview.people.map((p) => p.userId)).toEqual([base.users.lead.id]);
@@ -399,7 +399,7 @@ describe("Terminverschiebung", () => {
     const entry = await db.activity.findFirstOrThrow({ where: { orderId: main.orderId, type: "STATUS", title: { startsWith: "Termine verschoben" } } });
     expect(entry.title).toBe("Termine verschoben: Inhalte vollständig (+4 Werktage)");
     expect(entry.body).toContain("Grund: Texte des Kunden kommen später");
-    expect(entry.body).toContain(`Launch: ${formatDay(preview.milestones[2].from)} → ${formatDay(preview.milestones[2].to)}`);
+    expect(entry.body).toContain(`Launch: ${formatDay(preview.milestones[3].from)} → ${formatDay(preview.milestones[3].to)}`);
     expect(entry.body).toContain("Zieltermin:");
     expect(entry.visibility).toBe("INTERNAL");
     expect(await db.auditLog.count({ where: { orderId: main.orderId, action: "schedule.shifted" } })).toBe(1);
@@ -416,12 +416,12 @@ describe("Terminverschiebung", () => {
   it("zieht Termine auch vor – Zieltermin und Schlussrechnung kommen mit", async () => {
     const launch = await milestone("launch");
     const preview = await simulateShift(db, { orderId: main.orderId, milestoneId: launch.id, days: -2 });
-    expect(preview.milestones.map((m) => m.title)).toEqual(["Launch"]);
+    expect(preview.milestones.map((m) => m.title)).toEqual(["Launch", "Übergabe"]);
     expect(isoDay(preview.milestones[0].to)).toBe(plus(launch.plannedDate, -2));
     expect(preview.tasks.map((t) => t.title)).toEqual(["Launch-Prüfliste abarbeiten", "Website live schalten", "Übergabe und Einweisung"]);
     for (const t of preview.tasks) expect(isoDay(t.to)).toBe(plus(t.from, -2));
-    expect(isoDay(preview.targetDate?.to ?? null)).toBe(isoDay(preview.milestones[0].to));
-    expect(isoDay(preview.billables[0]?.to ?? null)).toBe(isoDay(preview.milestones[0].to));
+    expect(isoDay(preview.targetDate?.to ?? null)).toBe(isoDay(preview.milestones[1].to));
+    expect(isoDay(preview.billables[0]?.to ?? null)).toBe(isoDay(preview.milestones[1].to));
   });
 
   it("verschiebt mit einer Aufgabe alles, was von ihr abhängt – Erledigtes und Unabhängiges bleibt", async () => {

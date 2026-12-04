@@ -68,7 +68,7 @@ describe("Abnahme 1 – Anfrage, Angebot, bestätigte Version, Auftrag", () => {
     expect(await db.budgetChange.count({ where: { orderItem: { orderId: order.id } } })).toBe(1);
 
     // Aufgaben, Meilensteine, Briefing, Material und Zugänge stammen aus den Vorlagen
-    expect(await db.milestone.count({ where: { orderId: order.id } })).toBe(8);
+    expect(await db.milestone.count({ where: { orderId: order.id } })).toBe(11);
     expect(await db.task.count({ where: { orderId: order.id } })).toBe(16);
     expect(await db.materialRequest.count({ where: { orderId: order.id } })).toBe(4);
     const access = await db.accessGrant.findMany({ where: { orderId: order.id } });

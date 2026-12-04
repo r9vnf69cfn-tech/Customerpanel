@@ -29,7 +29,7 @@ async function main() {
   await clearStorage();
 
   // Die Agentur gibt es schon länger als ihre Vorgänge.
-  const base = await at(moment(addDays(T, -420), "09:00"), () => seedBase({ priceFrom: day(addDays(T, -300).getUTCFullYear(), 1, 1) }));
+  const base = await at(moment(addDays(T, -420), "09:00"), () => seedBase({ priceFrom: day(addDays(T, -420).getUTCFullYear(), 1, 1) }));
   const result = await playDemo(base);
   uninstallStoryClock();
 

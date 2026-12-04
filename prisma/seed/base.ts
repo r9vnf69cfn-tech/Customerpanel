@@ -53,13 +53,13 @@ export const TEMPLATES: { key: string; name: string; domain: ServiceDomain; desc
             { key: "keep_content", label: "Was soll von der bisherigen Website übernommen werden?", type: "textarea", required: false, dependsOn: { key: "existing_site", equals: ["ja"] } },
             { key: "liked_sites", label: "Welche Websites gefallen Ihnen – und warum?", type: "textarea", required: false },
             { key: "domain_owner", label: "Wer verwaltet Ihre Domain?", help: "Wir brauchen kein Passwort – nur die Angabe, wer uns einen Zugang einrichten kann.", type: "select", options: ["Wir selbst", "Bisherige Agentur", "IT-Dienstleister", "Weiß ich nicht"], required: true },
-            { key: "logo_file", factKey: "brand.logo", label: "Ihr Logo", help: "Am besten als Vektordatei (SVG, EPS oder PDF).", type: "file", required: true },
+            { key: "logo_file", factKey: "brand.logo", label: "Ihr Logo", help: "Am besten als Vektordatei (SVG oder PDF).", type: "file", required: true },
             { key: "form_recipient", label: "An welche E-Mail-Adresse sollen Anfragen aus dem Kontaktformular gehen?", type: "text", required: true, example: "anfrage@beispiel.example" },
           ],
         },
       ],
       materials: [
-        { key: "logo", factKey: "brand.logo", title: "Logo", description: "Am besten als Vektordatei (SVG, EPS oder PDF).", required: true, milestoneKey: "launch", neededOffsetDays: 8 },
+        { key: "logo", factKey: "brand.logo", title: "Logo", description: "Am besten als Vektordatei (SVG oder PDF).", required: true, milestoneKey: "launch", neededOffsetDays: 8 },
         { key: "photos", title: "Fotos von Team und Projekten", description: "Mindestens zehn Bilder in hoher Auflösung.", required: true, milestoneKey: "design", neededOffsetDays: 8 },
         { key: "texts", title: "Texte je Unterseite", description: "Stichpunkte genügen – wir formulieren aus.", required: true, milestoneKey: "content", neededOffsetDays: 18 },
         { key: "legal", title: "Angaben für Impressum und Datenschutz", required: true, milestoneKey: "launch", neededOffsetDays: 30 },
@@ -70,10 +70,13 @@ export const TEMPLATES: { key: string; name: string; domain: ServiceDomain; desc
       ],
       milestones: [
         { key: "kickoff", title: "Kickoff", offsetDays: 3, customerVisible: true },
+        { key: "structure", title: "Struktur festgelegt", offsetDays: 5, customerVisible: true },
         { key: "design", title: "Design freigegeben", offsetDays: 15, customerVisible: true },
         { key: "content", title: "Inhalte vollständig", offsetDays: 22, customerVisible: true },
         { key: "build", title: "Umsetzung abgeschlossen", offsetDays: 32, customerVisible: false },
+        { key: "acceptance", title: "Abnahme", offsetDays: 36, customerVisible: true },
         { key: "launch", title: "Launch", offsetDays: 40, customerVisible: true },
+        { key: "handover", title: "Übergabe", offsetDays: 42, customerVisible: true },
       ],
       tasks: [
         { key: "kickoff_call", title: "Kickoff-Termin durchführen", role: "LEAD", offsetDays: 3, estimateMinutes: 90, milestoneKey: "kickoff", customerVisible: true },
@@ -102,6 +105,9 @@ export const TEMPLATES: { key: string; name: string; domain: ServiceDomain; desc
             { key: "404", title: "Fehlerseite vorhanden" },
             { key: "backup", title: "Sicherung vor dem Umschalten angelegt" },
             { key: "favicon", title: "Favicon und Vorschaubild gesetzt" },
+            { key: "links", title: "Interne und externe Links geprüft" },
+            { key: "domain", title: "Domainumschaltung vorbereitet (DNS, Zeitfenster, Ansprechperson)" },
+            { key: "customer_approval", title: "Kundenfreigabe für den Launch liegt vor" },
           ],
         },
       ],
@@ -397,7 +403,6 @@ export const SERVICES: ServiceSeed[] = [
     billing: "ONE_TIME",
     priceCents: 22000,
     tiers: [
-      { minQuantityMilli: 1000, unitPriceCents: 22000 },
       { minQuantityMilli: 4000, unitPriceCents: 19500 },
       { minQuantityMilli: 8000, unitPriceCents: 17000 },
     ],
@@ -468,9 +473,12 @@ export const EMAIL_TEMPLATES: { key: string; name: string; description: string; 
   { key: "material.reminder", name: "Erinnerung an offenes Material", description: "Fasst alle offenen Punkte eines Auftrags in einer Nachricht zusammen.", subject: "Noch offen für „{auftrag}“: {anzahl}", body: "{anrede}\n\nfür „{auftrag}“ fehlt uns noch:\n\n{liste}\n\nHochladen können Sie alles an einer Stelle:\n{link}" },
   { key: "material.replacement", name: "Ersatz für ungeeignetes Material", description: "Geht hinaus, wenn geliefertes Material nicht verwendet werden kann.", subject: "Bitte neu liefern: {material}", body: "{anrede}\n\ndas gelieferte Material „{material}“ können wir so leider nicht verwenden:\n\n{hinweis}\n\nBitte laden Sie eine neue Fassung hoch:\n{link}" },
   { key: "approval.requested", name: "Bitte um Freigabe", description: "Geht an die Kontakte, die Ergebnisse freigeben dürfen.", subject: "Bitte um Freigabe: {titel}", body: "Guten Tag,\n\nfür „{auftrag}“ {anzahl} zur Freigabe bereit: {titel}.{frist}\n\n{nachricht}Ansehen, kommentieren und entscheiden können Sie hier:\n{link}" },
+  { key: "approval.reminder", name: "Erinnerung an offene Freigabe", description: "Erinnert die freigabeberechtigten Kontakte an eine offene Freigabe – höchstens einmal am Tag.", subject: "Erinnerung: Bitte um Freigabe – {titel}", body: "Guten Tag,\n\nfür „{auftrag}“ {anzahl} noch auf Ihre Entscheidung: {titel}.{frist}\n\nAnsehen, kommentieren und entscheiden können Sie hier:\n{link}" },
   { key: "change.offered", name: "Nachtrag angeboten", description: "Geht an die Kontakte, die Budget freigeben dürfen.", subject: "Nachtrag {nummer} zu „{auftrag}“", body: "Guten Tag,\n\nzu Ihrem Wunsch „{titel}“ haben wir einen Nachtrag vorbereitet: {betrag} netto.{termin}\n\nSie sehen dort, was bisher vereinbart ist, was hinzukommt und was es kostet. Erst mit Ihrer Bestätigung wird der Nachtrag Teil des Auftrags.\n\n{link}" },
   { key: "invoice.published", name: "Rechnung bereitgestellt", description: "Geht an die Kontakte, die Rechnungen erhalten.", subject: "{titel} {nummer} von {agentur}", body: "Guten Tag,\n\n{titel} {nummer} über {betrag} steht im Kundenportal für Sie bereit:\n{link}\n\n{faelligkeit}" },
   { key: "contingent.low", name: "Kontingent fast aufgebraucht", description: "Bittet um Abstimmung, wenn das Monatskontingent zur Neige geht.", subject: "Ihr Kontingent für {monat} ist fast aufgebraucht", body: "Guten Tag,\n\ndas vereinbarte Kontingent für „{vertrag}“ ist im {monat} zu {prozent} % verbraucht. Damit nichts liegen bleibt, können Sie im Kundenportal zusätzliches Budget freigeben oder Aufgaben in den nächsten Monat legen:\n{link}" },
+  { key: "invitation.portal", name: "Einladung ins Kundenportal", description: "Geht an einen Kundenkontakt, der einen Zugang zum Kundenportal erhält.", subject: "Ihr Zugang zum Kundenportal von {agentur}", body: "{anrede}\n\n{eingeladen_von} von {agentur} hat für Sie einen Zugang zum Kundenportal vorbereitet. Dort finden Sie Ihre Aufträge, offene Punkte, Freigaben und Unterlagen an einer Stelle.\n\nBitte legen Sie über diesen Link Ihr Passwort fest:\n{link}\n\nDer Link gilt bis {gueltig_bis} und lässt sich nur einmal verwenden. Sie melden sich danach mit Ihrer E-Mail-Adresse {email} an.\n\nFalls Sie diese Einladung nicht erwarten, brauchen Sie nichts zu tun – ohne Ihr Zutun entsteht kein Zugang." },
+  { key: "invitation.staff", name: "Einladung in die Agentursoftware", description: "Geht an neue Mitarbeitende und freie Mitarbeitende.", subject: "Einladung zu {agentur}", body: "Guten Tag {name},\n\n{eingeladen_von} hat Sie zur Agentursoftware von {agentur} eingeladen ({rolle}).\n\nBitte legen Sie über diesen Link Ihr Passwort fest:\n{link}\n\nDer Link gilt bis {gueltig_bis} und lässt sich nur einmal verwenden. Sie melden sich danach mit Ihrer E-Mail-Adresse {email} an." },
   { key: "order.feedback", name: "Bitte um Rückmeldung nach Abschluss", description: "Geht nach dem Projektabschluss an die Ansprechpartner.", subject: "„{auftrag}“ ist abgeschlossen – wie war die Zusammenarbeit?", body: "Guten Tag,\n\n„{auftrag}“ ist abgeschlossen. Alle Dateien und Zugangshinweise finden Sie weiterhin im Kundenportal:\n{link}\n\nWas lief gut, was sollten wir beim nächsten Mal anders machen? Eine kurze Antwort auf diese Nachricht genügt." },
 ];
 
@@ -649,13 +657,15 @@ export async function seedBase(options: { priceFrom?: Date } = {}): Promise<Base
   // Anbindungen: ehrlich als „nicht eingerichtet“ – echte Zugangsdaten gibt es in der Demo nicht.
   await db.integration.createMany({
     data: [
-      { key: "smtp", label: "E-Mail-Versand (SMTP)" },
+      { key: "SMTP", label: "E-Mail-Versand (SMTP)" },
       { key: "inbound_email", label: "Eingehende E-Mails" },
       { key: "google_ads", label: "Google Ads (nur lesend)" },
       { key: "meta_ads", label: "Meta Ads (nur lesend)" },
       { key: "ga4", label: "Google Analytics 4" },
       { key: "search_console", label: "Google Search Console" },
       { key: "assistant", label: "Assistent (KI)" },
+      // Der Zeitgeber ist in der Demo noch nie gelaufen – der erste Lauf trägt hier seinen Stand ein.
+      { key: "scheduler", label: "Zeitgeber" },
     ],
   });
 

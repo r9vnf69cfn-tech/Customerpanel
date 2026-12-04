@@ -8,20 +8,26 @@ import { db } from "@/lib/db";
 import { storeFile } from "@/lib/storage";
 import { addComment, addProofVersion, createProof, decideItems, requestApproval, resolveComment } from "@/server/approvals";
 import { runScheduledTriggers } from "@/server/automation";
-import { createInvoiceDraft, dueReminders, finalizeInvoice, publishInvoice, recordPayment, sendReminder } from "@/server/billing";
+import { addAdsAccount, saveManualMetric } from "@/server/ads-data";
+import { addManualLine, cancelInvoice, createCorrectionDraft, createInvoiceDraft, createManualInvoiceDraft, dueReminders, finalizeInvoice, markBillableReady, publishInvoice, recordPayment, recordPaymentPromise, sendReminder } from "@/server/billing";
 import { createChangeRequest, offerChangeRequest } from "@/server/changes";
-import { closeEndedPeriods } from "@/server/contracts";
+import { closeEndedPeriods, earliestEnd, pauseContract, proposePriceChange, terminateContract } from "@/server/contracts";
+import { saveAdTest, saveCreativeResult, saveCreatorContract, setCreatorStatus } from "@/server/creatives";
+import { receiveInboundEmail } from "@/server/inbound";
+import { inviteUser } from "@/server/invitations";
+import { runTick } from "@/server/jobs";
 import { logActivity } from "@/server/activity";
 import { deliverPending } from "@/server/mail";
 import { askQuery, checkMaterial, confirmAnswer, receiveMaterial, reviewBriefing, saveAnswer, submitBriefing, updateAccess } from "@/server/onboarding";
-import { setOrderMember, startDueOrders } from "@/server/order-admin";
+import { completeOrder, setOrderMember, startDueOrders } from "@/server/order-admin";
 import { setListPrice } from "@/server/pricing";
-import { addServiceItem, answerQuoteQuestion, askQuoteQuestion, createQuote, expireQuotes, sendQuote, updateItem, updateVersion } from "@/server/quotes";
+import { addTimelineEvent, prefillReport, publishReport, saveReport } from "@/server/reports";
+import { addFreeItem, addServiceItem, answerQuoteQuestion, askQuoteQuestion, createQuote, expireQuotes, sendQuote, updateItem, updateVersion } from "@/server/quotes";
 import { applyShift, completeMilestone, createTask, setTaskStatus } from "@/server/tasks";
 import { logTime } from "@/server/time";
 import type { BaseData } from "./base";
 import { Story, ago, loadHolidays, moment, realToday, recent, workdayOnOrAfter, workdayOnOrBefore, workdays } from "./clock";
-import { MAIN_CUSTOMER, SECOND_CUSTOMER, acceptAs, createCustomer, draftMainQuote, draftMetaQuote, quoteItems, staff, type Customer, type CustomerSpec, type DraftQuote } from "./scenario";
+import { MAIN_CUSTOMER, SECOND_CUSTOMER, acceptAs, createCustomer, draftMainQuote, draftMetaQuote, draftSingleQuote, quoteItems, staff, type Customer, type CustomerSpec, type DraftQuote } from "./scenario";
 
 const ASSET_DIR = path.resolve(process.cwd(), "prisma/seed/assets");
 const MIME: Record<string, string> = { png: "image/png", jpg: "image/jpeg", svg: "image/svg+xml", pdf: "application/pdf", mp4: "video/mp4" };
@@ -298,6 +304,13 @@ function albers({ base, T, story }: Ctx) {
     await logTime({ userId: lea.id, date: today(), minutes: 95, description: "Leistungsseiten nach Praxisumbau überarbeitet", kind: "BILLABLE", activityType: "Support", orderItemId: careItem.id }, { userId: lea.id, label: lea.name });
     await logTime({ userId: lea.id, date: today(), minutes: 20, description: "Rückfrage zur Terminbuchung nachgestellt (Kulanz)", kind: "GOODWILL", activityType: "Support", orderItemId: careItem.id }, { userId: lea.id, label: lea.name });
   });
+
+  // Die Praxis kündigt die Wartung fristgerecht zum Ende der Mindestlaufzeit.
+  story.add(ago(3, "11:40"), "Albers: Kündigung der Website-Wartung", async () => {
+    const careItem = await itemOf(orderId, "care-plus");
+    const contract = await db.contract.findFirstOrThrow({ where: { orderItemId: careItem.id } });
+    await terminateContract({ contractId: contract.id, endDate: earliestEnd(contract, today()), note: "Kündigung per E-Mail von Frau Kötter: Die Praxis stellt eine eigene IT-Kraft ein, die die Wartung danach übernimmt." }, staff(katharina));
+  });
 }
 
 // ───────────────────────── Lindgrün: Website und Google Ads ─────────────────────────
@@ -452,6 +465,7 @@ function lindgruen({ base, T, story }: Ctx) {
     await work(orderId, "kickoff_call", jonas, 105, "Kickoff vor Ort inklusive Anfahrt", { activity: "Abstimmung" });
     await completeMilestone({ milestoneId: (await milestoneOf(orderId, "kickoff")).id }, staff(jonas));
     await work(orderId, "sitemap", jonas, 90, "Seitenstruktur aus dem Kickoff ausgearbeitet", { force: true, activity: "Konzeption" });
+    await completeMilestone({ milestoneId: (await milestoneOf(orderId, "structure")).id, force: true }, staff(jonas));
   });
 
   story.add(moment(workdays(start, 4), "16:15"), "Lindgrün: Material vom Kunden", async () => {
@@ -464,7 +478,7 @@ function lindgruen({ base, T, story }: Ctx) {
   });
   story.add(moment(workdays(start, 5), "09:25"), "Lindgrün: Material geprüft", async () => {
     await checkMaterial({ materialRequestId: (await materialOf(orderId, "photos")).id, result: "CHECKED", note: "Auflösung reicht für alle Formate." }, staff(lea));
-    await checkMaterial({ materialRequestId: (await materialOf(orderId, "logo")).id, result: "REPLACEMENT_REQUESTED", note: "Die Datei ist nur 180 Pixel breit und wird auf großen Bildschirmen unscharf. Wir brauchen das Logo als Vektordatei (SVG, EPS oder PDF) – der Gestalter des Logos oder Ihre Druckerei hat sie in der Regel." }, staff(lea));
+    await checkMaterial({ materialRequestId: (await materialOf(orderId, "logo")).id, result: "REPLACEMENT_REQUESTED", note: "Die Datei ist nur 180 Pixel breit und wird auf großen Bildschirmen unscharf. Wir brauchen das Logo als Vektordatei (SVG oder PDF) – der Gestalter des Logos oder Ihre Druckerei hat sie in der Regel." }, staff(lea));
   });
 
   story.add(moment(workdays(start, 6), "11:10"), "Lindgrün: Google-Zugänge aktiv", async () => {
@@ -533,7 +547,7 @@ function lindgruen({ base, T, story }: Ctx) {
     const g2 = await db.adGroup.create({ data: { campaignId: garten.id, name: "Terrasse und Wege", intent: "Sucht Pflaster- und Terrassenbau", landingUrl: "https://lindgruen-gartenbau.example/leistungen", keywords: [{ text: "terrasse bauen lassen bonn", match: "PHRASE" }, { text: "gartenwege pflastern", match: "PHRASE" }], sortOrder: 1 } });
     const g3 = await db.adGroup.create({ data: { campaignId: pflege.id, name: "Pflege im Jahresvertrag", intent: "Sucht regelmäßige Gartenpflege", landingUrl: "https://lindgruen-gartenbau.example/leistungen", keywords: [{ text: "gartenpflege bonn", match: "PHRASE" }, { text: "gartenpflege jahresvertrag", match: "PHRASE" }], sortOrder: 0 } });
     const copies = [
-      await db.adCopy.create({ data: { adGroupId: g1.id, label: "Variante A", headlines: ["Gartenbau in Bonn", "Ihr Garten vom Meisterbetrieb", "Entwurf, Bau und Pflege"], descriptions: ["Wir planen und bauen Privatgärten in Bonn und im Rhein-Sieg-Kreis. Jetzt Termin vereinbaren.", "Seit 1998. Eigene Kolonnen, ein Ansprechpartner von Anfang bis Ende."], path1: "gartenbau", path2: "bonn", finalUrl: "https://lindgruen-gartenbau.example/leistungen", status: "IN_REVIEW" } }),
+      await db.adCopy.create({ data: { adGroupId: g1.id, label: "Variante A", headlines: ["Gartenbau in Bonn", "Ihr Garten vom Meisterbetrieb", "Entwurf, Bau und Pflege"], descriptions: ["Wir planen und bauen Privatgärten in Bonn und Umgebung. Jetzt Termin vereinbaren.", "Seit 1998. Eigene Kolonnen, ein Ansprechpartner von Anfang bis Ende."], path1: "gartenbau", path2: "bonn", finalUrl: "https://lindgruen-gartenbau.example/leistungen", status: "IN_REVIEW" } }),
       await db.adCopy.create({ data: { adGroupId: g2.id, label: "Variante A", headlines: ["Terrasse bauen lassen", "Naturstein und Holz", "Festpreis nach Aufmaß"], descriptions: ["Terrassen, Wege und Mauern aus einer Hand. Kostenloser Termin im Garten.", "Meisterbetrieb aus Bonn mit über 600 gebauten Gärten."], path1: "terrasse", path2: "", finalUrl: "https://lindgruen-gartenbau.example/leistungen", status: "IN_REVIEW" } }),
       await db.adCopy.create({ data: { adGroupId: g3.id, label: "Variante A", headlines: ["Gartenpflege im Jahresvertrag", "Feste Termine, fester Preis", "Gärtner aus Bonn"], descriptions: ["Schnitt, Düngung, Rasenpflege: Wir halten Ihren Garten das ganze Jahr in Form.", "Pflege ab 95 € im Monat. Jetzt unverbindlich anfragen."], path1: "gartenpflege", path2: "", finalUrl: "https://lindgruen-gartenbau.example/leistungen", status: "IN_REVIEW" } }),
     ];
@@ -618,6 +632,18 @@ function lindgruen({ base, T, story }: Ctx) {
     await db.meeting.create({ data: { title: "Abstimmung Inhalte und Launch-Termin", companyId: customer.company.id, orderId, scheduledAt: moment(workdays(realToday(), 2), "10:00"), durationMinutes: 45, location: "Videotermin", ownerUserId: jonas.id, participants: [{ name: "Marlene Hofstetter", kind: "Kunde" }, { name: "Tobias Reuter", kind: "Kunde" }, { name: jonas.name, kind: "Agentur" }], agenda: [{ title: "Offene Inhalte: Referenzen, Kontakt", done: false }, { title: "Logo und Domain-Umzug", done: false }, { title: "Karriere-Seite (Nachtrag)", done: false }] } });
     await createTask({ orderId, orderItemId: websiteItemId, title: "Referenzprojekte mit Herrn Reuter auswählen", assigneeId: lea.id, dueDate: workdays(realToday(), 1), estimateMinutes: 45, checklist: ["Sechs Projekte auswählen", "Bildrechte klären"] }, staff(jonas));
     await createTask({ orderId, orderItemId: websiteItemId, title: "Domain-Umzug mit bisheriger Agentur klären", description: "Umzugscode liegt noch nicht vor. Ohne ihn kann die Website nicht live gehen.", assigneeId: jonas.id, dueDate: workdays(realToday(), -1), estimateMinutes: 30 }, staff(jonas));
+    await createTask({ orderId, orderItemId: websiteItemId, title: DNS_TASK, description: "Aktuelle DNS-Einträge sichern, Laufzeit (TTL) zwei Tage vor dem Umschalten senken, Zeitfenster mit dem Kunden abstimmen.", assigneeId: timo.id, dueDate: workdays(realToday(), 8), estimateMinutes: 45 }, staff(jonas));
+    // Die bisherige Website bleibt bis zum Launch in Betrieb – mit ihren Laufzeiten für Domain, Hosting und Zertifikat.
+    const site = await db.managedSite.create({
+      data: { companyId: customer.company.id, name: "lindgruen-gartenbau.example", url: "https://lindgruen-gartenbau.example", cms: "WordPress (neu), Baukasten (bisher)", hostingProvider: "Rheinhost", maintenanceIntervalDays: 30, notes: "Relaunch läuft. Die Domain liegt bis zum Umzug bei der bisherigen Agentur (Webkontor Rheinland). Eine Wartung ist nicht vereinbart." },
+    });
+    await db.renewal.createMany({
+      data: [
+        { managedSiteId: site.id, kind: "Domain", name: "lindgruen-gartenbau.example", provider: "Webkontor Rheinland (bisherige Agentur)", renewsOn: addDays(T, 41), costCents: 1500, payer: "Kunde", autoRenew: true, remindDaysBefore: 45, notes: "Umzugscode vor der Verlängerung anfordern, sonst läuft die Domain ein weiteres Jahr beim alten Anbieter." },
+        { managedSiteId: site.id, kind: "Hosting", name: "Hosting-Paket „Business“", provider: "Rheinhost", renewsOn: addDays(T, 72), costCents: 14280, payer: "Kunde", autoRenew: true, remindDaysBefore: 30 },
+        { managedSiteId: site.id, kind: "Zertifikat", name: "SSL-Zertifikat", provider: "Rheinhost", renewsOn: addDays(T, 25), payer: "Kunde", autoRenew: false, remindDaysBefore: 14, notes: "Wird mit dem Launch auf die neue Website ausgestellt." },
+      ],
+    });
     await db.expense.createMany({
       data: [
         { orderId, orderItemId: websiteItemId, companyId: customer.company.id, vendor: "Bildagentur Lichtfeld", category: "Bildlizenzen", description: "Zwei Hintergrundbilder für Startseite", date: addDays(realToday(), -20), netCents: 8900, taxCents: 1691, vendorInvoiceNo: "LF-48213", paidOn: addDays(realToday(), -18), rebillable: false, createdById: lea.id },
@@ -693,6 +719,64 @@ function lindgruen({ base, T, story }: Ctx) {
         { orderItemId: adsItemId, date: addDays(T, -2), label: "Anfrage Neuanlage, Bad Honnef", channel: "Formular", quality: "OPEN" },
       ],
     });
+
+    // Besuche der bisherigen Website: aus Google Analytics von Hand übertragen (Demo), nicht importiert.
+    const random = seeded(2207);
+    const visits = [];
+    for (let d = addDays(careStart, -14); d.getTime() <= addDays(T, -2).getTime(); d = addDays(d, 1)) {
+      const weekend = d.getUTCDay() === 0 || d.getUTCDay() === 6;
+      const paid = d.getTime() >= live.getTime() ? 1.45 : 1;
+      const sessions = Math.round(38 * (weekend ? 0.7 : 1) * paid * (0.75 + random() * 0.5));
+      visits.push({ platform: "WEBSITE" as const, orderItemId: websiteItemId, scopeKey: `website:${websiteItemId}`, date: d, entityKey: "", entityLabel: "lindgruen-gartenbau.example", sessions, conversions: Math.round(sessions * 0.03 * (0.3 + random() * 1.5)), source: "MANUAL" });
+    }
+    await db.metricDaily.createMany({ data: visits });
+  });
+
+  // Ereignisse des Vormonats und der veröffentlichte Monatsbericht der Betreuung
+  story.add(recent("11:30"), "Lindgrün: Ereignisse und Monatsbericht", async () => {
+    const lastMonth = addMonths(startOfMonth(T), -1);
+    const actor = { userId: jonas.id, label: jonas.name };
+    const event = (dayOfMonth: number, kind: string, title: string, note?: string) => addTimelineEvent({ companyId: customer.company.id, orderId, date: addDays(lastMonth, dayOfMonth - 1), kind, title, note }, actor);
+    await event(4, "Kampagne", "Ausschlussliste erweitert", "Suchanfragen zu Baumfällung, Winterdienst und Stellenangeboten ausgeschlossen.");
+    await event(11, "Budget", "Budget zur Gartenpflege verschoben", "Zehn Euro Tagesbudget von „Gartenbau Bonn“ zu „Gartenpflege“ – dort kommen die günstigeren Anfragen.");
+    await event(18, "Tracking", "Anruf-Klicks werden als Conversion gezählt", "Bis dahin zählten nur abgesendete Formulare.");
+    await event(24, "Kampagne", "Zweite Anzeigenvariante für „Terrasse und Wege“ gestartet");
+    const report = await db.report.findFirst({ where: { orderId, periodStart: lastMonth, status: "DRAFT", contractPeriod: { isNot: null } } });
+    if (!report) return;
+    await prefillReport(report.id, actor);
+    const filled = await db.report.findUniqueOrThrow({ where: { id: report.id } });
+    const content = filled.content as Record<string, string>;
+    await saveReport(
+      {
+        reportId: report.id,
+        title: filled.title,
+        texts: {
+          goal: "Mehr Anfragen von Eigenheimbesitzern im Raum Bonn für Gartenbau und Gartenpflege im Jahresvertrag.",
+          workDone: content.workDone || "Suchbegriffe geprüft, Budgetverteilung angepasst, Anzeigentests ausgewertet.",
+          insights: "Die Kampagne „Gartenpflege“ bringt Anfragen zu deutlich geringeren Kosten als „Gartenbau Bonn“. Anfragen zu Baumfällungen kamen trotz Ausschluss vereinzelt durch; die Ausschlussliste ist erweitert. Seit der Zählung der Anruf-Klicks sind die Conversions mit den Vorwochen nur eingeschränkt vergleichbar.",
+          nextSteps: "Neue Anzeigentexte für „Terrasse und Wege“ auswerten. Zielseiten auf die neue Website umstellen, sobald sie live ist. Rückmeldungen zur Qualität der Anfragen weiter im Portal sammeln.",
+          decisions: "Bitte entscheiden Sie über den Nachtrag zur Karriere-Seite und geben Sie die Leistungsseite frei – erst danach stellen wir die Zielseiten der Anzeigen um.",
+        },
+        expectedVersion: filled.lockVersion,
+      },
+      actor,
+    );
+    await publishReport({ reportId: report.id }, actor);
+  });
+
+  // Betreuungsvertrag: Preisänderung liegt beim Kunden, eine Saisonpause ist vereinbart.
+  story.add(ago(2, "14:10"), "Lindgrün: Preisänderung und Pause der Betreuung", async () => {
+    const contract = await db.contract.findFirstOrThrow({ where: { orderItemId: adsItemId } });
+    await proposePriceChange({ contractId: contract.id, newPriceCents: 69000, effectiveFrom: startOfMonth(addMonths(T, 2)), reason: "Eine dritte Kampagne für Terrassenbau kommt hinzu; der monatliche Aufwand steigt um etwa eine halbe Stunde." }, staff(jonas));
+    const pauseMonth = startOfMonth(addMonths(T, 3));
+    await pauseContract({ contractId: contract.id, fromDate: pauseMonth, toDate: pauseMonth, reason: "Saisonpause auf Wunsch von Frau Hofstetter: In diesem Monat ruhen die Kampagnen, das Werbebudget wird nicht ausgegeben." }, staff(jonas));
+  });
+
+  // Zur offenen Anzahlung hat die Buchhaltung des Kunden einen Termin zugesagt.
+  story.add(ago(1, "10:05"), "Lindgrün: Zahlungszusage", async () => {
+    const invoice = await db.invoice.findFirstOrThrow({ where: { orderId, type: "PARTIAL" } });
+    if (invoice.grossCents - invoice.paidCents <= 0) return;
+    await recordPaymentPromise({ invoiceId: invoice.id, promisedDate: workdays(realToday(), 4), amountCents: invoice.grossCents - invoice.paidCents, note: "Telefonat mit Frau Paulsen: Der Restbetrag geht mit dem nächsten Zahllauf raus." }, staff(petra));
   });
 }
 
@@ -814,6 +898,69 @@ function morgenrot({ base, T, story }: Ctx) {
     await work(orderId, "creative_approval", jonas, 25, "Motive zur Freigabe vorgelegt", { activity: "Abstimmung" });
     await db.order.update({ where: { id: orderId }, data: { nextStep: "Freigabe der vier Motive abwarten, dann Kampagne anlegen", nextStepDue: workdays(realToday(), 3), nextStepOwnerId: jonas.id } });
   });
+
+  // Werbekonto des Kunden: zugeordnet, aber nicht verbunden. Die wenigen Werte der bisherigen,
+  // vom Kunden selbst beworbenen Beiträge sind von Hand aus dem Konto übertragen (Demo).
+  story.add(moment(workdays(start, 5), "11:15"), "Morgenrot: Werbekonto und bisherige Werte", async () => {
+    const actor = { userId: jonas.id, label: jonas.name };
+    const startItem = await itemOf(orderId, "meta-ads-start");
+    const { account } = await addAdsAccount({ orderId, orderItemId: startItem.id, platform: "META_ADS", name: "Kaffeerösterei Morgenrot", externalId: "act_5530192" }, actor);
+    const random = seeded(5530);
+    for (let d = addDays(today(), -24); d.getTime() <= addDays(today(), -1).getTime(); d = addDays(d, 1)) {
+      const impressions = Math.round(520 + random() * 380);
+      const clicks = Math.round(impressions * (0.009 + random() * 0.008));
+      await saveManualMetric(
+        { orderId, orderItemId: startItem.id, accountId: account.id, date: d, entityLabel: "Beworbene Beiträge (vom Kunden geschaltet)", values: { impressions, reach: Math.round(impressions * (0.7 + random() * 0.15)), clicks, costCents: Math.round(380 + random() * 240), conversions: random() > 0.82 ? 1 : 0, conversionValueCents: null }, today: today() },
+        actor,
+      );
+    }
+    await addTimelineEvent({ companyId: customer.company.id, orderId, date: today(), kind: "Kampagne", title: "Beworbene Beiträge des Kunden beendet", note: "Frau Yıldız hat ihre eigenen beworbenen Beiträge gestoppt, damit sie sich nicht mit der neuen Kampagne überschneiden." }, actor);
+  });
+
+  // Videos einer Creatorin: Honorar vereinbart, Nutzungsrecht zunächst nur für kurze Zeit.
+  story.add(moment(workdays(start, 4), "15:20"), "Morgenrot: Creatorin beauftragt", async () => {
+    const actor = { userId: jonas.id, label: jonas.name };
+    const contract = await saveCreatorContract(
+      {
+        orderId,
+        name: "Mara Lindqvist",
+        kind: "Creator",
+        contactInfo: "mara@lindqvist-film.example · 0251 555 07 64",
+        agreedWork: "Drei kurze Hochkant-Videos aus der Rösterei (je 15 bis 20 Sekunden) für Reels und Stories, Rohmaterial inklusive.",
+        feeCents: 45000,
+        deliveryDate: workdays(T, -3),
+        usageScope: "Bezahlte Anzeigen auf Facebook und Instagram, keine weitere Verwendung.",
+        usageStart: workdays(T, -3),
+        usageEnd: addDays(T, 12),
+        notes: "Nutzungsrecht zunächst für die Testphase. Verlängerung um sechs Monate für 150 € angeboten – Entscheidung von Frau Yıldız steht aus.",
+      },
+      actor,
+      { mayEditFee: true },
+    );
+    await setCreatorStatus({ orderId, contractId: contract.id, status: "BEAUFTRAGT" }, actor);
+  });
+
+  story.add(recent("17:10"), "Morgenrot: Vorabtest und geplanter Anzeigentest", async () => {
+    const actor = { userId: jonas.id, label: jonas.name };
+    const creatives = await db.creative.findMany({ where: { orderItemId: itemId }, orderBy: { sortOrder: "asc" } });
+    // Motiv 1 lief drei Tage als beworbener Beitrag über das Konto der Rösterei.
+    const to = addDays(today(), -1);
+    await saveCreativeResult({ orderId, creativeId: creatives[0].id, from: addDays(to, -2), to, values: { impressions: 2140, reach: 1680, clicks: 37, costCents: 3000, conversions: 2, conversionValueCents: 3980 }, today: today() }, actor);
+    await logActivity({ type: "NOTE", title: "Vorabtest mit Motiv 1", body: "Frau Yıldız hat „Frisch geröstet“ drei Tage lang mit 30 € selbst beworben. Die Zahlen stammen aus ihrem Konto und sind von Hand eingetragen.", orderId, authorUserId: jonas.id, authorLabel: jonas.name });
+    await saveAdTest(
+      {
+        orderId,
+        name: "Frische gegen Probierpaket",
+        hypothesis: "Das Motiv mit dem Röstdatum bringt günstigere Käufe als das Motiv mit dem Paketpreis, weil es den Unterschied zum Supermarktkaffee zeigt.",
+        creativeIds: [creatives[0].id, creatives[1].id],
+        startDate: workdays(realToday(), 5),
+        endDate: addDays(workdays(realToday(), 5), 13),
+        budgetCents: 30000,
+        criterion: "Kosten je Kauf nach 14 Tagen, mindestens 20 Käufe je Variante.",
+      },
+      actor,
+    );
+  });
 }
 
 // ───────────────────────── Interessenten und Vertrieb ─────────────────────────
@@ -853,6 +1000,30 @@ function pipeline({ base, T, story }: Ctx) {
     const draft = await draftMainQuote(base, customer, { title: "Relaunch der Unternehmenswebsite mit laufender Google-Ads-Betreuung für den Geschäftsbereich Energieberatung", ownerSlot: "owner" });
     await db.quote.update({ where: { id: draft.quoteId }, data: { leadId: lead.id } });
     await updateVersion({ versionId: draft.versionId, patch: { internalNote: "Wartet auf die Rückmeldung der Geschäftsführung zum Budget. Vor dem Versand Preise prüfen." } }, staff(katharina));
+    // Der Relaunch ist umfangreich: zusätzliche Seiten, Workshop, Beratung und Kampagnen für zwei Geschäftsbereiche.
+    const extras: [string, number | null, string][] = [
+      ["website-extra-page", 8000, "Acht weitere Unterseiten im freigegebenen Design: Energieberatung für Wohnungsbaugesellschaften, Förderprogramme, Sanierungsfahrplan, Wärmepumpen im Bestand, Referenzobjekte, Karriere, Presse und Downloads. Jede Seite erhält eine eigene Gliederung, Bildauswahl und eine Handlungsaufforderung."],
+      ["workshop", 1000, "Ganztägiger Workshop mit Marketing, Vertrieb und Geschäftsführung in Köln: Zielgruppen der beiden Geschäftsbereiche, Kernbotschaften, Seitenstruktur und Messgrößen. Vor- und Nachbereitung sowie ein schriftliches Ergebnisprotokoll sind enthalten."],
+      ["consulting", 12000, "Beratung nach Aufwand für die Abstimmung mit der IT-Abteilung, die Übernahme der bestehenden Inhalte und die Schulung der Redakteurinnen und Redakteure. Abgerechnet wird je angefangene Viertelstunde, höchstens der genannte Umfang."],
+      ["stock-licences", 3000, "Lizenzen für Bildmaterial zu Gebäudetechnik und Energieberatung, soweit eigene Fotos fehlen. Weiterberechnet ohne Aufschlag; die Auswahl stimmen wir vor dem Kauf mit Ihnen ab."],
+      ["meta-ads-start", 1000, "Kampagnenstart auf Facebook und Instagram für die Personalgewinnung: Zielgruppen, Kampagnenstruktur, Pixel-Prüfung und Start einer Kampagne für offene Stellen im Kundendienst."],
+      ["meta-creatives", 6000, "Sechs Anzeigenmotive aus Ihrem Bildmaterial für die Personalgewinnung, jeweils für Feed und Story. Eine Korrekturschleife je Motiv ist enthalten."],
+      ["meta-ads-budget", null, "Monatliches Werbebudget für die Personalkampagne. Sie zahlen es direkt an Meta; die Höhe können Sie jederzeit anpassen."],
+    ];
+    for (const [key, quantityMilli, description] of extras) {
+      const item = await addServiceItem({ versionId: draft.versionId, serviceId: base.services[key].id, quantityMilli }, staff(katharina));
+      await updateItem({ itemId: item.id, patch: { description } }, staff(katharina));
+    }
+    const free: [string, number, string][] = [
+      ["Übernahme der bestehenden Inhalte", 96000, "Sichtung von rund 140 Seiten der bisherigen Website, Übernahme der weiterhin gültigen Texte, Datenblätter und Referenzen in die neue Struktur, Weiterleitungen für alle bisherigen Adressen."],
+      ["Barrierefreiheit nach BFSG prüfen und nachbessern", 78000, "Prüfung der Vorlagen auf Kontraste, Tastaturbedienung, Alternativtexte und Formularbeschriftungen; Nachbesserung der festgestellten Punkte und ein kurzer Prüfbericht."],
+      ["Mehrsprachigkeit: englische Fassung der Kernseiten", 124000, "Technische Einrichtung der Sprachumschaltung und Anlage der zwölf wichtigsten Seiten in englischer Sprache. Die Übersetzung liefern Sie oder ein von Ihnen beauftragtes Büro."],
+      ["Schulung für Redakteurinnen und Redakteure", 54000, "Halbtägige Schulung für bis zu sechs Personen: Seiten anlegen, Bilder zuschneiden, Stellenanzeigen und Pressemeldungen veröffentlichen. Mit Kurzanleitung als PDF."],
+    ];
+    for (const [title, unitPriceCents, description] of free) {
+      const item = await addFreeItem({ versionId: draft.versionId, title, billing: "ONE_TIME", costKind: "FEE" }, staff(katharina));
+      await updateItem({ itemId: item.id, patch: { description, unitPriceCents, quantityMilli: 1000, unit: "Pauschal" } }, staff(katharina));
+    }
   });
 
   story.add(ago(11, "09:50"), "Vertrieb: Hotel Seeblick", async () => {
@@ -927,6 +1098,280 @@ function internal({ base, T, story }: Ctx) {
   });
 }
 
+// ───────────────────────── Abgeschlossene Website-Projekte aus dem Vorjahr ─────────────────────────
+
+/** Dieselbe von Hand ergänzte Aufgabe in mehreren Website-Projekten – daraus entsteht ein Vorschlag für die Vorlage. */
+const DNS_TASK = "DNS-Umstellung vorbereiten";
+
+/**
+ * So viele Kunden legt die Erzählung nach den beiden Altprojekten an. Deren Kundennummern
+ * (K-00001 bis K-00005) bleiben, wie sie sind; die Altkunden erhalten die Nummern danach.
+ */
+const LATER_CUSTOMERS = 5;
+const earlierCustomerNumber = (index: number) => `K-${String(LATER_CUSTOMERS + index).padStart(5, "0")}`;
+
+async function createEarlierCustomer(spec: CustomerSpec, index: number): Promise<Customer> {
+  const customer = await createCustomer(spec);
+  const number = earlierCustomerNumber(index);
+  await db.company.update({ where: { id: customer.company.id }, data: { number } });
+  await db.numberSequence.update({ where: { key: "CUSTOMER" }, data: { nextValue: { decrement: 1 } } });
+  return { ...customer, company: { ...customer.company, number } };
+}
+
+/** Nach der Erzählung: Der Nummernkreis der Kunden läuft hinter den Altkunden weiter. */
+async function settleCustomerNumbers(count: number): Promise<void> {
+  const used = await db.company.count({ where: { number: { in: Array.from({ length: count }, (_, i) => earlierCustomerNumber(i + 1)) } } });
+  if (used === 0) return;
+  const sequence = await db.numberSequence.findUniqueOrThrow({ where: { key: "CUSTOMER" } });
+  if (sequence.nextValue !== LATER_CUSTOMERS + 1) throw new Error(`Demodaten: Nach den Altprojekten entstehen ${sequence.nextValue - 1} Kunden – bitte LATER_CUSTOMERS anpassen.`);
+  await db.numberSequence.update({ where: { key: "CUSTOMER" }, data: { nextValue: LATER_CUSTOMERS + count + 1 } });
+}
+
+const BRENNER: CustomerSpec = {
+  name: "Tischlerei Brenner GmbH",
+  industry: "Tischlerei und Innenausbau",
+  website: "https://tischlerei-brenner.example",
+  origin: "Empfehlung",
+  street: "Gewerbestraße 14",
+  zip: "53227",
+  city: "Bonn",
+  contacts: [{ slot: "owner", salutation: "Herr", firstName: "Holger", lastName: "Brenner", email: "h.brenner@tischlerei-brenner.example", position: "Geschäftsführer", responsibilities: ["Geschäftsführung", "Freigaben", "Budget", "Rechnungen"], isPrimary: true }],
+};
+
+const LOHMANN: CustomerSpec = {
+  name: "Steuerkanzlei Lohmann & Partner",
+  legalName: "Lohmann & Partner Steuerberatungsgesellschaft mbB",
+  industry: "Steuerberatung",
+  website: "https://kanzlei-lohmann.example",
+  origin: "Netzwerk",
+  street: "Poppelsdorfer Allee 58",
+  zip: "53115",
+  city: "Bonn",
+  contacts: [{ slot: "owner", salutation: "Herr", firstName: "Bernd", lastName: "Lohmann", email: "b.lohmann@kanzlei-lohmann.example", position: "Steuerberater, Partner", responsibilities: ["Geschäftsführung", "Freigaben", "Budget", "Rechnungen"], isPrimary: true }],
+};
+
+const EARLIER_PROJECTS = [
+  {
+    short: "Brenner",
+    spec: BRENNER,
+    title: "Neue Website für die Tischlerei",
+    acceptDaysAgo: 413,
+    doneDaysAgo: 362,
+    summary: "Website mit sechs Seiten übergeben, Zugangsdaten zum Redaktionssystem persönlich erläutert. Wartung wurde nicht vereinbart.",
+    wentWell: "Fotos und Texte kamen vollständig vor dem Kickoff. Eine Korrekturschleife genügte.",
+    improve: "Die DNS-Umstellung wurde erst am Tag vor dem Launch vorbereitet – beim nächsten Mal früher einplanen.",
+    customerFeedback: "Herr Brenner: „Lief ruhig und ohne Überraschungen. Die ersten Anfragen über das Formular kamen in der Woche nach dem Start.“",
+    templateNote: "Die Vorbereitung der DNS-Umstellung fehlt als eigene Aufgabe vor dem Launch.",
+  },
+  {
+    short: "Lohmann",
+    spec: LOHMANN,
+    title: "Relaunch der Kanzlei-Website",
+    acceptDaysAgo: 406,
+    doneDaysAgo: 352,
+    summary: "Relaunch abgeschlossen, alte Adressen weitergeleitet. Die Kanzlei pflegt Stellenanzeigen und Mandanteninformationen selbst.",
+    wentWell: "Klare Zuständigkeit bei der Kanzlei, schnelle Freigaben.",
+    improve: "Das E-Mail-Postfach hing an der Domain: Die DNS-Einträge mussten vor dem Umschalten einzeln gesichert werden.",
+    customerFeedback: "Herr Lohmann empfiehlt uns weiter und hat den Kontakt zur Praxis Dr. Albers hergestellt.",
+    templateNote: "Vor dem Launch die DNS-Einträge sichern und die Umstellung als Aufgabe einplanen (E-Mail-Postfächer!).",
+  },
+];
+
+function earlier({ base, T, story }: Ctx) {
+  const jonas = base.users.lead;
+  const lea = base.users.staff;
+  const petra = base.users.accounting;
+
+  EARLIER_PROJECTS.forEach((project, position) => {
+    const accept = workdayOnOrBefore(addDays(T, -project.acceptDaysAgo));
+    const done = workdayOnOrBefore(addDays(T, -project.doneDaysAgo));
+    let customer: Customer;
+    let draft: DraftQuote;
+    let orderId = "";
+
+    const invoiceReady = async () => {
+      const ready = await db.billableItem.findMany({ where: { orderId, status: "READY" } });
+      if (ready.length === 0) return;
+      const invoice = await createInvoiceDraft({ billableIds: ready.map((b) => b.id) }, staff(petra));
+      await finalizeInvoice({ invoiceId: invoice.id }, staff(petra));
+      await publishInvoice(invoice.id, staff(petra));
+    };
+    const payOpen = async () => {
+      const open = await db.invoice.findMany({ where: { orderId, status: { in: ["ISSUED", "PARTIALLY_PAID"] } }, orderBy: { issueDate: "asc" } });
+      for (const invoice of open) {
+        await recordPayment({ receivedOn: today(), amountCents: invoice.grossCents - invoice.paidCents, reference: `${invoice.number} ${project.spec.name}`, payerName: project.spec.legalName ?? project.spec.name, companyId: customer.company.id, allocations: [{ invoiceId: invoice.id, amountCents: invoice.grossCents - invoice.paidCents }] }, staff(petra));
+      }
+    };
+
+    story.add(moment(workdays(accept, -4), position ? "14:20" : "10:00"), `${project.short}: Kunde und Angebot`, async () => {
+      customer = await createEarlierCustomer({ ...project.spec, accountManagerId: jonas.id }, position + 1);
+      draft = await draftSingleQuote(base, customer, "website", project.title);
+      await sendQuote({ versionId: draft.versionId }, staff(jonas));
+    });
+    story.add(moment(accept, "15:10"), `${project.short}: Angebot angenommen`, async () => {
+      const order = await acceptAs(customer, draft, [], "owner");
+      orderId = order.id;
+      await setOrderMember({ orderId, userId: lea.id, role: "Design und Umsetzung" }, staff(jonas));
+      await db.task.updateMany({ where: { orderId, templateKey: { in: ["design_draft", "build_pages", "seo_basics"] } }, data: { assigneeId: lea.id } });
+    });
+    story.add(moment(workdays(accept, 1), "09:35"), `${project.short}: Anzahlungsrechnung`, async () => {
+      const deposit = await db.billableItem.findFirst({ where: { orderId, kind: "DEPOSIT" } });
+      if (!deposit) return;
+      const invoice = await createInvoiceDraft({ billableIds: [deposit.id] }, staff(petra));
+      await finalizeInvoice({ invoiceId: invoice.id }, staff(petra));
+      await publishInvoice(invoice.id, staff(petra));
+    });
+    story.add(moment(workdays(accept, 7), "08:10"), `${project.short}: Anzahlung bezahlt`, payOpen);
+
+    // Altprojekt: Briefing, Material und Zugänge lagen vor dem Kickoff vollständig vor.
+    story.add(moment(workdays(accept, 3), "16:30"), `${project.short}: Unterlagen vollständig`, async () => {
+      await db.briefing.updateMany({ where: { orderId }, data: { status: "REVIEWED", submittedAt: new Date(), reviewedAt: new Date() } });
+      await db.materialRequest.updateMany({ where: { orderId }, data: { status: "CHECKED", receivedAt: new Date(), checkedAt: new Date() } });
+      for (const grant of await db.accessGrant.findMany({ where: { orderId } })) {
+        await updateAccess({ accessGrantId: grant.id, status: "ACTIVE", ownerLabel: project.spec.name, responsibleContactId: customer.contacts.owner.id, checked: true }, staff(jonas));
+      }
+    });
+
+    story.add(moment(workdays(done, -8), "11:45"), `${project.short}: DNS-Umstellung eingeplant`, async () => {
+      const item = await itemOf(orderId, "website");
+      await createTask({ orderId, orderItemId: item.id, title: DNS_TASK, description: "Aktuelle DNS-Einträge sichern, Laufzeit (TTL) senken, Zeitfenster mit dem Kunden abstimmen.", assigneeId: lea.id, dueDate: workdays(done, -3), estimateMinutes: position ? 60 : 45 }, staff(jonas));
+    });
+
+    // Die Arbeit des Projekts: Aufgaben in der Reihenfolge ihrer Fristen erledigt, Zeiten am Tag der Frist gebucht.
+    story.add(moment(done, "15:30"), `${project.short}: Umsetzung und Abschluss`, async () => {
+      const tasks = await db.task.findMany({ where: { orderId, status: { in: ["TODO", "DOING", "REVIEW"] } }, orderBy: [{ dueDate: "asc" }, { sortOrder: "asc" }] });
+      for (const [i, task] of tasks.entries()) {
+        const who = [jonas, lea].find((u) => u.id === task.assigneeId) ?? jonas;
+        const minutes = Math.round(((task.estimateMinutes ?? 45) * (0.85 + ((i * 7 + position * 3) % 5) / 10)) / 5) * 5;
+        const date = task.dueDate && task.dueDate.getTime() < today().getTime() ? workdayOnOrBefore(task.dueDate) : today();
+        // Lange Aufgaben verteilen sich auf mehrere Tage – höchstens sechs Stunden je Tag.
+        for (let left = minutes, d = date; left > 0; left -= 360, d = workdays(d, -1)) {
+          await logTime({ userId: who.id, date: d, minutes: Math.min(left, 360), description: task.title, kind: "BILLABLE", activityType: "Umsetzung", taskId: task.id }, { userId: who.id, label: who.name });
+        }
+        await setTaskStatus({ taskId: task.id, status: "DONE", force: true }, staff(who));
+      }
+      for (const m of await db.milestone.findMany({ where: { orderId, status: "PLANNED" }, orderBy: { sortOrder: "asc" } })) await completeMilestone({ milestoneId: m.id, force: true }, staff(jonas));
+      await completeOrder(
+        { orderId, notes: { summary: project.summary, wentWell: project.wentWell, improve: project.improve, customerFeedback: project.customerFeedback, templateNotes: [{ templateId: base.templates["website"].id, templateName: "Website-Projekt", versionNo: 1, text: project.templateNote }] } },
+        staff(jonas),
+      );
+      await invoiceReady();
+    });
+    story.add(moment(workdays(done, 8), "08:10"), `${project.short}: Schlussrechnung bezahlt`, async () => {
+      await payOpen();
+      // Die Wiedervorlage „Folgeauftrag ansprechen“ ist längst erledigt.
+      await db.activity.updateMany({ where: { orderId, type: "COMMITMENT", doneAt: null }, data: { doneAt: new Date() } });
+    });
+    story.add(moment(workdays(done, 40), "10:00"), `${project.short}: Wiedervorlagen erledigt`, async () => {
+      await db.activity.updateMany({ where: { orderId, type: "COMMITMENT", doneAt: null }, data: { doneAt: new Date() } });
+    });
+  });
+}
+
+// ───────────────────────── Finanzen, Eingang, Regeln ─────────────────────────
+
+function office({ base, story }: Ctx) {
+  const katharina = base.users.owner;
+  const petra = base.users.accounting;
+  const company = (name: string) => db.company.findFirstOrThrow({ where: { name } });
+
+  // Eine Rechnung mit Gutschrift: Der Praxis wurde eine Stunde zu viel berechnet. Noch nicht bezahlt.
+  let consultingInvoiceId = "";
+  story.add(ago(2, "11:20"), "Finanzen: Beratungsrechnung Albers", async () => {
+    const albersCompany = await company(ALBERS.name);
+    const draft = await createManualInvoiceDraft({ companyId: albersCompany.id }, staff(petra));
+    await addManualLine({ invoiceId: draft.id, line: { title: "Beratung: Bewertungen und Praxisprofil bei Google", description: "Termin in der Praxis mit Dr. Albers und Frau Kötter, zum vereinbarten Sondersatz.", quantityMilli: 3000, unit: "Stunde", unitPriceCents: 10500, taxRateBp: 1900 } }, staff(petra));
+    await finalizeInvoice({ invoiceId: draft.id }, staff(petra));
+    await publishInvoice(draft.id, staff(petra));
+    consultingInvoiceId = draft.id;
+  });
+  story.add(ago(1, "09:30"), "Finanzen: Gutschrift zur Beratungsrechnung", async () => {
+    if (!consultingInvoiceId) return;
+    const correction = await createCorrectionDraft(
+      { invoiceId: consultingInvoiceId, reason: "Der Termin dauerte zwei Stunden, berechnet waren drei.", lines: [{ title: "Gutschrift: eine Stunde Beratung", quantityMilli: -1000, unit: "Stunde", unitPriceCents: 10500, taxRateBp: 1900 }] },
+      staff(petra),
+    );
+    await finalizeInvoice({ invoiceId: correction.id }, staff(petra));
+    await publishInvoice(correction.id, staff(petra));
+  });
+
+  // Eine Rechnung, die storniert wurde, bevor sie bezahlt war: Die Position ist wieder abrechenbar.
+  let startInvoiceId = "";
+  story.add(ago(2, "15:45"), "Finanzen: Rechnung Kampagnenstart Morgenrot", async () => {
+    const billable = await db.billableItem.findFirst({ where: { order: { company: { name: SECOND_CUSTOMER.name } }, title: "Meta Ads Kampagnenstart", status: "PLANNED" } });
+    if (!billable) return;
+    await markBillableReady({ billableId: billable.id, reason: "Konzept und Zielgruppen sind erarbeitet; laut Angebot wird der Kampagnenstart nach dem Konzept berechnet." }, staff(petra));
+    const invoice = await createInvoiceDraft({ billableIds: [billable.id] }, staff(petra));
+    await finalizeInvoice({ invoiceId: invoice.id }, staff(petra));
+    await publishInvoice(invoice.id, staff(petra));
+    startInvoiceId = invoice.id;
+  });
+  story.add(ago(1, "13:15"), "Finanzen: Storno Rechnung Kampagnenstart", async () => {
+    if (!startInvoiceId) return;
+    await cancelInvoice({ invoiceId: startInvoiceId, reason: "Frau Yıldız bittet darum, erst mit dem Start der Kampagne abzurechnen – so war es am Telefon besprochen." }, staff(petra));
+  });
+
+  story.add(recent("08:40"), "Finanzen: Zahlungseingang ohne Zuordnung und Rechnungsentwurf", async () => {
+    await recordPayment({ receivedOn: addDays(today(), -1), amountCents: 22491, reference: "Rechnung Praxis Danke", payerName: "S. Koetter", note: "Betrag passt zu keiner offenen Rechnung. Bei Frau Kötter nachfragen.", allocations: [] }, staff(petra));
+    // Die Lizenz der Formular-Erweiterung wird der Praxis weiterberechnet – der Entwurf wartet auf die Ausstellung.
+    const albersCompany = await company(ALBERS.name);
+    const order = await db.order.findFirst({ where: { companyId: albersCompany.id } });
+    const draft = await createManualInvoiceDraft({ companyId: albersCompany.id, orderId: order?.id ?? null }, staff(petra));
+    await addManualLine({ invoiceId: draft.id, line: { title: "Formular-Erweiterung, Jahreslizenz", description: "Weiterberechnung der Herstellerlizenz für das Kontaktformular Ihrer Website, ohne Aufschlag.", quantityMilli: 1000, unit: "Lizenz", unitPriceCents: 5900, taxRateBp: 1900, costKind: "THIRD_PARTY" } }, staff(petra));
+  });
+
+  story.add(recent("08:25"), "Einstellungen: offene Einladung", async () => {
+    await inviteUser({ email: "n.brandt@shield-digital.example", name: "Nora Brandt", role: "STAFF" }, { userId: katharina.id, label: katharina.name });
+  });
+
+  // Eingehende E-Mails, die sich nicht von selbst zuordnen lassen
+  story.add(recent("07:50"), "Eingang: E-Mails zu prüfen", async () => {
+    await receiveInboundEmail({
+      messageId: "<demo-20-bergmann@tischlerei-bergmann.example>",
+      from: "info@tischlerei-bergmann.example",
+      fromName: "Frank Bergmann",
+      to: "projekte@shield-digital.example",
+      subject: "Fotos unserer Küchen für die neue Website",
+      text: "Guten Morgen,\n\nwie am Telefon besprochen schicke ich Ihnen vorab den Link zu unseren Küchenfotos. Wann können wir über das Angebot sprechen?\n\nViele Grüße\nFrank Bergmann",
+    });
+    await receiveInboundEmail({
+      messageId: "<demo-21-wessel@hotel-seeblick.example>",
+      from: HOTEL.contacts[0].email,
+      fromName: "Carolin Wessel",
+      to: "projekte@shield-digital.example",
+      subject: "Termin für den Workshop",
+      text: "Guten Tag Herr Brandt,\n\nfür den Workshop käme bei uns die zweite Januarwoche in Frage, am liebsten ein Dienstag. Passt das bei Ihnen?\n\nFreundliche Grüße\nCarolin Wessel",
+    });
+  });
+
+  // Ein Lauf der Regel „Material unvollständig“, der nach drei Versuchen nicht durchging.
+  story.add(ago(1, "06:35"), "Regeln: fehlgeschlagener Lauf", async () => {
+    const rule = await db.automationRule.findUnique({ where: { key: "material_incomplete" } });
+    const order = await db.order.findFirst({ where: { company: { name: SECOND_CUSTOMER.name } } });
+    if (!rule || !order) return;
+    const stamp = isoDay(today());
+    const error = "Für Henrik Dahlmann ist kein Zugang zum Kundenportal eingerichtet – die Erinnerung enthält einen Link, den er nicht öffnen kann.";
+    await db.automationRun.create({
+      data: {
+        ruleId: rule.id,
+        dedupeKey: `material.reminder_due:${order.id}:${stamp}:demo`,
+        trigger: "material.reminder_due",
+        status: "FAILED",
+        attempts: 3,
+        error,
+        orderId: order.id,
+        payload: { entityType: "Order", entityId: order.id, orderId: order.id, companyId: order.companyId, data: { dedupe: `${stamp}:demo` } },
+        log: [
+          { at: new Date().toISOString(), step: "remind", label: "Offene Punkte gesammelt an den Kunden senden", status: "FAILED", detail: error },
+          { at: new Date().toISOString(), step: "retry", label: "Wiederholung", status: "INFO", detail: "Versuch 3. Bereits erledigte Schritte werden nicht noch einmal ausgeführt." },
+          { at: new Date().toISOString(), step: "remind", label: "Offene Punkte gesammelt an den Kunden senden", status: "FAILED", detail: error },
+        ],
+        finishedAt: new Date(),
+      },
+    });
+  });
+}
+
 // ───────────────────────── Ablauf ─────────────────────────
 
 /** Was der Zeitgeber im Betrieb täglich tut. */
@@ -941,13 +1386,18 @@ async function dailyTick(now: Date): Promise<void> {
 export async function playDemo(base: BaseData): Promise<{ played: number; skipped: number; ticks: number }> {
   await loadHolidays();
   const ctx: Ctx = { base, T: realToday(), story: new Story() };
+  earlier(ctx);
   albers(ctx);
   lindgruen(ctx);
   morgenrot(ctx);
   pipeline(ctx);
   internal(ctx);
+  office(ctx);
   const result = await ctx.story.play(dailyTick);
+  await settleCustomerNumbers(EARLIER_PROJECTS.length);
   await deliverPending(200);
+  // Zum Schluss läuft der Zeitgeber einmal wie im Betrieb und hält seinen Stand unter Integrationen fest.
+  await runTick(new Date());
   // Ältere Meldungen gelten als gelesen – im Eingang liegt nur, was die letzten Tage betrifft.
   await db.$executeRaw`UPDATE "Notification" SET "readAt" = "createdAt" + interval '3 hours' WHERE "createdAt" < now() - interval '4 days'`;
   await db.user.updateMany({ where: { role: { not: "CLIENT" } }, data: { lastSeenAt: new Date() } });
