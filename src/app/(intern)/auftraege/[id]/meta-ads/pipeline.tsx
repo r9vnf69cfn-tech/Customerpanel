@@ -25,10 +25,11 @@ export interface PipelineCard {
 }
 
 function useMove(orderId: string) {
-  const [pending, startTransition] = useTransition();
+  const [, startTransition] = useTransition();
+  // Gesperrt ist nur, solange die Aktion selbst läuft – nicht während die Ansicht danach neu lädt.
   const [moving, setMoving] = useState<string | null>(null);
   const move = (creativeId: string, to: string) => {
-    if (pending) return;
+    if (moving) return;
     const data = new FormData();
     data.set("orderId", orderId);
     data.set("creativeId", creativeId);
@@ -47,7 +48,7 @@ function useMove(orderId: string) {
       }
     });
   };
-  return { move, moving: pending ? moving : null };
+  return { move, moving };
 }
 
 /** Menü „Weiterführen“: dieselben Schritte wie das Ziehen, erreichbar mit Tastatur. */

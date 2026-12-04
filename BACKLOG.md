@@ -56,6 +56,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Finanzen II: Ausgaben mit Beleg, Projektertrag je Auftrag, Liquiditätsvorschau mit Annahmen, Buchhaltungsexport mit Belegprüfung, Zahlungsimport ohne Doppel, Rechnungen im Portal | ja | `tests/finanzen2.test.ts`, `e2e/finanzen2.cjs`, `docs/buchhaltung.md` |
 | Google Ads: Stand, Kampagnenplan, Textwerkstatt mit Zeichengrenzen, Messung, Budget mit bewusster Bestätigung, Journal, Anfragequalität (auch im Portal); Werbedaten mit prüfbarem CSV-Import ohne Doppel | ja | `tests/google-ads.test.ts`, `tests/werbedaten.test.ts` (Abnahme 12), `e2e/google-ads.cjs` |
 | Betreuung: Zeiträume, Kontingent, Zusatzbudget, Preisänderung mit Vorschau, Pausen, Kündigung, Schlussprüfung; Vertragsübersicht; Betreuung im Portal; Zeiterfassung mit Timer | ja | `tests/betreuung.test.ts` (Abnahme 3), `tests/zeiten.test.ts`, `e2e/betreuung.cjs` |
+| Einstellungen: Agenturdaten als Entwurf mit Vorschau und Veröffentlichung, Nummernkreise, Arbeitszeiten und Feiertage, Benutzer mit Rollen, Einzelrechten und Einladung, Konto mit Zwei-Faktor-Anmeldung und Geräten, Testpostfach, Protokoll | ja | `tests/einstellungen.test.ts`, `e2e/einstellungen.cjs` |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -64,8 +65,6 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 ## In Arbeit
 
 - Etappe 3: Meta Ads · Website, Support, Pflege
-- Etappe 4: Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
-  Testpostfach, Protokoll)
 
 ## Offen
 
@@ -73,7 +72,7 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
   E-Mails · Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
 - Bekannte Lücken im Umgesetzten: Einladung ins
-  Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Fassungen einer Datei
+  Portal direkt beim Angebotsversand · Fassungen einer Datei
   hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
 - Abschluss: Abnahmetest 14 · Browserdurchlauf der fünf Kernansichten ·
   Start- und Betriebsanleitung · Produktionsbuild
