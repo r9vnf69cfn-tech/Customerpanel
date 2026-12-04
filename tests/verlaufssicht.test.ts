@@ -35,6 +35,7 @@ describe("Verlaufstexte nach Rolle", () => {
       expect(redactEntry(who, plain)).toBe(plain);
       expect(redactText(who, "Zahlungszusage zu RE-2026-0003 über 500 €")).toBe("Zahlungszusage zu RE-2026-0003 über (Betrag)");
       expect(redactText(who, "Sechs Unterseiten, 2 Korrekturrunden, Launch am 11.01.2027")).toBe("Sechs Unterseiten, 2 Korrekturrunden, Launch am 11.01.2027");
+      expect(redactText(who, "Nachtrag über 480 Euro, monatlich 650,00\u00a0€")).toBe("Nachtrag über (Betrag), monatlich (Betrag)");
     }
   });
 

@@ -5,7 +5,7 @@ import { hasPermission, type PermissionSubject } from "@/lib/permissions";
 // Beträgen und in allen anderen Einträgen „(Betrag)“ statt der Zahl. Links in Bereiche ohne
 // Zugriff entfallen. Eigene Einträge bleiben, wie man sie geschrieben hat.
 
-const AMOUNT = /(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?\s?(?:€|EUR\b)/;
+const AMOUNT = /(?:\d{1,3}(?:\.\d{3})+|\d+)(?:,\d{1,2})?\s?(?:€|EUR\b|Euro\b)/;
 const AMOUNTS = new RegExp(AMOUNT.source, "g");
 const PLACEHOLDER = "(Betrag)";
 

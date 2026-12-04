@@ -349,6 +349,9 @@ export async function answerQuery(input: { queryId: string; answer: string; newV
   // Rückfragen unter Kolleginnen bleiben intern; nur was den Kunden einbezieht, erscheint im Portal.
   const withClient = !!(query.toContactId || query.fromContactId || actor.contactId || !query.toUserId);
   await logActivity({ type: "NOTE", title: `Rückfrage beantwortet: ${query.subject}`, body: input.answer, orderId: query.orderId, authorUserId: actor.contactId ? null : actor.userId, authorContactId: actor.contactId ?? null, authorLabel: actor.label, clientVisible: withClient, linkUrl: `/auftraege/${query.orderId}/material#rueckfrage-${query.id}`, linkLabel: "Rückfrage ansehen" });
+  // Mit der Antwort entfällt der Grund: Was auf die Rückfrage gewartet hat, läuft weiter –
+  // gleich, von wo geantwortet wurde (Akte, Portal, Regel).
+  await reevaluateBlockers(db, query.orderId);
   await emitEvent("query.answered", { entityType: "Query", entityId: query.id, orderId: query.orderId, actorUserId: actor.contactId ? null : actor.userId, actorLabel: actor.label });
   return query;
 }

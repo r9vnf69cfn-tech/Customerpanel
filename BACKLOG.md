@@ -46,6 +46,10 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 | Kundenakte: Übersicht, Kontakte mit Befugnissen, Marken, Rechnungsadressen, Zugänge, Wissen, Verlauf; Dublettenprüfung; Einladung ins Portal | ja | `tests/kunden.test.ts`, Durchlauf Desktop/Smartphone |
 | Kundenportal: nächste Handlung zuerst, Auftrag, Briefing mit Zwischenspeichern und Rückfragen am Feld, Material, Zugänge, Konto; Vorschau als Kontakt | ja | `tests/portal.test.ts`, Abnahme 4 auf 390 px |
 | Aufgaben in Liste, Board und Kalender; Abhängigkeiten, Checklisten, Meilensteine; Terminverschiebung als Vorschau mit Auswirkung auf Aufgaben, Meilensteine, Auslastung, Kundentermine und Abrechnung | ja | `tests/aufgaben.test.ts`, `e2e/aufgaben.cjs`, Desktop/Smartphone |
+| Material: Anforderungen mit Prüfung und Ersatz, Zugänge ohne Passwörter, Briefing mit Rückfragen am Feld, Erinnerung nur an Offenes; Sprung aus „Heute“ genau zur blockierenden Anforderung | ja | `tests/material.test.ts`, `e2e/material.cjs` (Abnahme 13), Desktop/Smartphone |
+| Dateien: Ablagen, Versionen, bewusst veröffentlichen und zurücknehmen, Downloadlinks mit Ablauf, Zählung und Widerruf | ja | `tests/dateien.test.ts`, `e2e/material.cjs` |
+| Verlauf des Auftrags: Einträge, Nachrichten und eingehende E-Mails in einer Zeitleiste, Filter, Zusagen, Sichtbarkeit für den Kunden | ja | `e2e/material.cjs`, Desktop/Smartphone |
+| Beträge in Verlaufstexten, Zusagen, Suchtreffern und Benachrichtigungen nur mit Finanzrecht | ja | `tests/verlaufssicht.test.ts`, Gegenprobe im Browser |
 | Dateirechte: Auftragsbestätigung nur mit Budget-/Rechnungsbefugnis bzw. Finanz-/Vertriebsrecht | ja | `tests/dateirechte.test.ts` |
 | Rechte über direkte Adressen je Rolle (Seiten, Belege, Dateien, Suche) | ja | `e2e/rechte.cjs` |
 | Belegvorschau als Blatt (derselbe Inhalt wie das PDF) | ja | Sichtprüfung Desktop/Smartphone |
@@ -53,9 +57,9 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 
 ## In Arbeit
 
-- Etappe 2: Material, Briefing, Zugänge, Rückfragen, Dateien, Verlauf · Freigabecenter intern und
-  im Portal · Umfang und Nachträge (intern und Portal), Team, Abschluss, Auftragsassistent ·
-  Pipeline, Anfragen, Anfrageformular, Gesprächsleitfäden, Vertriebsauswertung, Angebotsportal
+- Etappe 2: Freigabecenter intern und im Portal · Umfang und Nachträge (intern und Portal),
+  Team, Abschluss, Auftragsassistent · Pipeline, Anfragen, Anfrageformular, Gesprächsleitfäden,
+  Vertriebsauswertung, Angebotsportal
 - Etappe 3: Betreuung, Verträge, Zeiten, Kontingente · Google Ads und Werbedaten mit CSV-Import
 - Etappe 4: Ausgaben, Projektertrag, Liquidität, Buchhaltungsexport, Zahlungsimport, Rechnungen
   im Portal · Einstellungen (Agentur, Nummernkreise, Arbeitszeiten, Benutzer, Zwei-Faktor,
@@ -68,8 +72,8 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
   E-Mails · Assistent · Vorlagen (Entwurf → Test → Veröffentlichung) · Daten (Kundenexport,
   Archivierung, Aufbewahrung, Offboarding), Sicherung und Wiederherstellung
 - Bekannte Lücken im Umgesetzten: Rechnungen im Portal (`/portal/rechnungen`) · Einladung ins
-  Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Beträge in
-  Verlaufseinträgen der Auftragsakte für Rollen ohne Finanzrecht ausblenden · Reiter Ausgaben,
-  Liquidität und Buchhaltungsexport sind verlinkt, aber noch nicht gebaut
-- Abschluss: Abnahmetests 3, 5, 11, 12, 13, 14 · Browserdurchlauf der fünf Kernansichten ·
+  Portal direkt beim Angebotsversand · Mitarbeiter-Einladung ohne Oberfläche · Reiter Ausgaben,
+  Liquidität und Buchhaltungsexport sind verlinkt, aber noch nicht gebaut · Fassungen einer Datei
+  hängen über Ablage und Namen zusammen (keine eigene Verknüpfung im Datenmodell)
+- Abschluss: Abnahmetests 3, 5, 12, 14 · Browserdurchlauf der fünf Kernansichten ·
   Start- und Betriebsanleitung · Produktionsbuild
