@@ -121,7 +121,9 @@ async function freshCode(secret) {
   await page.waitForSelector("dialog.dialog[open]");
   await picture(page, "agentur-veroeffentlichen");
   await page.click("dialog.dialog[open] button[type=submit]");
-  check(await toastText(page, "veröffentlicht"), "Entwurf veröffentlicht");
+  // Die Meldung der Aktion abwarten – der Entwurfshinweis („noch nicht veröffentlicht“) ist ebenfalls
+  // ein Statusbereich und stünde sonst schon vor dem Abschluss der Veröffentlichung für „veröffentlicht“.
+  check(await toastText(page, "2 Änderungen veröffentlicht. Neue Belege"), "Entwurf mit Logo und Zahlungsziel veröffentlicht");
   await go(page, "/einstellungen/agentur");
   check((await page.inputValue("[name=paymentTermDays]")) === termAfter && (await page.locator("text=noch nicht veröffentlicht").count()) === 0, "Veröffentlichter Stand zeigt das neue Zahlungsziel, kein Entwurf mehr offen");
   await go(page, "/einstellungen/agentur/protokoll");

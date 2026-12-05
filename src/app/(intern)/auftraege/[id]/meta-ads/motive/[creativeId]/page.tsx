@@ -107,7 +107,7 @@ export default async function CreativePage({ params }: { params: Promise<{ id: s
               </Dialog>
               {!slot.proofId &&
                 fitting.map((proof) => (
-                  <ActionButton key={proof.id} action={attachProofAction} fields={{ orderId: order.id, creativeId: creative.id, proofId: proof.id, format: slot.key }} className="btn btn-quiet btn-sm" confirm={`„${proof.title}“ diesem Motiv als ${format.label} zuordnen?`}>
+                  <ActionButton key={proof.id} action={attachProofAction} fields={{ orderId: order.id, creativeId: creative.id, proofId: proof.id, format: slot.key }} className="btn btn-quiet btn-sm h-auto min-h-8 max-w-full justify-start py-1.5 text-left leading-snug whitespace-normal [overflow-wrap:anywhere]" confirm={`„${proof.title}“ diesem Motiv als ${format.label} zuordnen?`}>
                     Vorhandenen Entwurf zuordnen: {proof.title}
                   </ActionButton>
                 ))}

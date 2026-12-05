@@ -1,7 +1,10 @@
 // Betreuung, Verträge, Zeiten – Abnahme 3 im Browser.
 //   E2E_BASE=http://localhost:3000 node e2e/betreuung.cjs [bildordner]
-// Erwartet frische Demodaten (`npm run db:seed`): Der Ablauf ändert das Honorar von Lindgrün
-// (AU-2026-0002) von 650 € auf 750 € ab dem nächsten Monat, fragt Zusatzbudget an, lässt den
+// Erwartet frische Demodaten (`npm run db:seed`). Dort wartet bei Lindgrün (AU-2026-0002) bereits
+// eine Preisänderung auf 690 € ab Februar 2027 auf Bestätigung, für März 2027 ist eine Pause
+// vereinbart, und die Website-Wartung von Albers ist zum 31.07.2027 gekündigt. Der Ablauf prüft
+// diesen Stand, verwirft den offenen Vorschlag, ändert das Honorar von 650 € auf 750 € ab dem
+// nächsten Monat, fragt Zusatzbudget an, lässt den
 // Kunden im Portal entscheiden und prüft, was andere Rollen sehen und dürfen.
 const path = require("node:path");
 const { open, go, shot, overflowX } = require("./lib.cjs");
@@ -60,8 +63,24 @@ async function contractHref(page, company, title) {
   await go(page, lindgruen);
   let body = await text(page);
   check(/Gilt in \S+ \d{4}\s+650,00\s€/i.test(body.replace(/\n/g, " ")), "Ausgangslage Lindgrün: 650,00 € je Monat");
-  const invoicesBefore = (body.match(/RE-\d{4}-\d{4}/g) || []).sort().join(",");
+  // Belegnummern je Monat aus der Tabelle der Zeiträume (der offene Vorschlag nennt sie zusätzlich im Text).
+  const periodInvoices = async () => (await page.locator("table.tbl").last().locator("tbody tr").allInnerTexts()).map((r) => `${r.split("\t")[0].trim()}:${(r.match(/RE-\d{4}-\d{4}/g) || []).join("+")}`).filter((r) => /RE-/.test(r)).sort().join(",");
+  const invoicesBefore = await periodInvoices();
   check(invoicesBefore.length > 0, `abgerechnete Monate tragen Belegnummern (${invoicesBefore})`);
+
+  // Ausgangslage der Demodaten: Ein Vorschlag (690,00 € ab Februar 2027) wartet auf Bestätigung.
+  // Solange er offen ist, lässt sich kein zweiter anlegen – erst verwerfen, dann neu vorschlagen.
+  const flat = body.replace(/\s+/g, " ");
+  check(/Wartet auf Bestätigung Bisher 650,00\s€ → neu 690,00\s€ je Monat ab Februar 2027/.test(flat), "offener Vorschlag der Demodaten: 690,00 € ab Februar 2027 wartet auf Bestätigung");
+  check(await page.locator('button:has-text("Preisänderung vorschlagen")').first().isDisabled(), "solange ein Vorschlag offen ist, lässt sich kein zweiter anlegen");
+  await go(page, "/vertrieb/vertraege?merkmal=preis");
+  body = (await text(page)).replace(/\s+/g, " ");
+  check(/Lindgrün/.test(body) && /Preisänderung ab Februar 2027 wartet auf Bestätigung \(690,00\s€\)/.test(body) && !/Albers/.test(body), "Filter „Preisänderung offen“ zeigt genau den Vertrag von Lindgrün");
+  await go(page, lindgruen);
+  await page.locator('button:has-text("Verwerfen")').first().click();
+  await page.locator('button:has-text("Preisänderung vorschlagen"):not([disabled])').first().waitFor({ timeout: 12000 });
+  body = (await text(page)).replace(/\s+/g, " ");
+  check(!/Wartet auf Bestätigung/.test(body) && /Gilt in \S+ \d{4} 650,00\s€/i.test(body), "Vorschlag verworfen: weiter 650,00 €, ein neuer Vorschlag ist möglich");
 
   // Vorschau im Dialog: bisher, neu, ab wann, was unverändert bleibt
   await page.locator('button:has-text("Preisänderung vorschlagen")').first().click();
@@ -103,7 +122,7 @@ async function contractHref(page, company, title) {
   check(/Gilt in \S+ \d{4} 650,00\s€/i.test(body), "laufender Monat bleibt bei 650,00 €");
   check(new RegExp(`Ab ${month} 750,00\\s€`, "i").test(body), `ab ${month} gelten 750,00 €`);
   check(/Bestätigt Marlene Hofstetter \(E-Mail\)/.test(body), "Bestätigungsstand steht in der Liste der Preisänderungen");
-  check((body.match(/RE-\d{4}-\d{4}/g) || []).sort().join(",") === invoicesBefore, "ausgestellte Belege unverändert zugeordnet");
+  check((await periodInvoices()) === invoicesBefore, "ausgestellte Belege unverändert zugeordnet");
   const rows = await page.locator("table.tbl").last().locator("tbody tr").allInnerTexts();
   check(rows.length > 0 && rows.every((r) => /650,00/.test(r) && !/750,00/.test(r)), "alle bisherigen Monate stehen weiter mit 650,00 €");
   await snap(page, "preis-bestaetigt");
@@ -125,15 +144,24 @@ async function contractHref(page, company, title) {
     await dd.locator("[name=reason]").fill("Zusätzliche Anzeigengruppe für das Frühjahrsangebot");
   }, "Anfrage an den Kunden senden"), "Zusatzbudget beim Kunden angefragt");
   check(/Wartet auf den Kunden/.test(await text(page)), "Anfrage steht als offen in der Akte");
-  check(await dialog(page, "Pause eintragen", async (dd) => {
-    await dd.locator("[name=fromDate]").fill("2027-03-01");
-    await dd.locator("[name=toDate]").fill("2027-03-31");
+  check(!(await dialog(page, "Pause eintragen", async (dd) => {
+    await dd.locator("[name=fromDate]").fill("2027-03-15");
+    await dd.locator("[name=toDate]").fill("2027-04-15");
     await dd.locator("[name=reason]").fill("Betriebsferien");
-  }, "Pause eintragen"), "Pause für März 2027 eingetragen");
-  check(/01\.03\.2027\s*–\s*31\.03\.2027/.test(await text(page)), "Pause steht am Vertrag");
-  await page.locator('button:has-text("Pause aufheben")').first().click();
-  await page.waitForTimeout(1500);
-  check(/Keine Pause vereinbart/.test(await text(page)), "Pause aufgehoben");
+  }, "Pause eintragen", { expectError: true })), "Pause, die sich mit der vereinbarten Märzpause überschneidet, wird abgelehnt");
+  check(await dialog(page, "Pause eintragen", async (dd) => {
+    await dd.locator("[name=fromDate]").fill("2027-08-01");
+    await dd.locator("[name=toDate]").fill("2027-08-31");
+    await dd.locator("[name=reason]").fill("Betriebsferien");
+  }, "Pause eintragen"), "Pause für August 2027 eingetragen");
+  const august = /01\.08\.2027\s*–\s*31\.08\.2027/;
+  const march = /01\.03\.2027\s*–\s*31\.03\.2027/;
+  body = await text(page);
+  check(august.test(body) && march.test(body), "neue Pause steht neben der vereinbarten Märzpause am Vertrag");
+  await page.locator("main li", { hasText: august }).locator('button:has-text("Pause aufheben")').click();
+  await page.locator("main li", { hasText: august }).first().waitFor({ state: "detached", timeout: 12000 });
+  body = await text(page);
+  check((await page.locator('button:has-text("Pause aufheben")').count()) === 1 && march.test(body) && !/Keine Pause vereinbart/.test(body), "Augustpause aufgehoben, Märzpause bleibt bestehen");
 
   // Zweiter Vorschlag beim anderen Kunden – er entscheidet selbst im Portal
   await go(page, albersWartung);
@@ -152,7 +180,7 @@ async function contractHref(page, company, title) {
   check(res.status() === 200 && !/€/.test(body) && !/Preisänderung vorschlagen|Vertrag bearbeiten|Zusatzbudget anfragen/.test(body), "Freelancer: Betreuung ohne Beträge und ohne Vertragsaktionen");
   await snap(staff.page, "betreuung-freelancer-phone");
   res = await go(staff.page, `/auftraege/${orderLindgruen}/verlauf`);
-  check(!/750,00|650,00/.test(await text(staff.page)), "Verlauf nennt die Preisänderung ohne Beträge");
+  check(!/750,00|690,00|650,00|€/.test(await text(staff.page)), "Verlauf nennt die Preisänderung ohne Beträge");
   res = await go(staff.page, albers);
   check(res.status() === 404, "Freelancer: fremder Auftrag nicht erreichbar (404)");
   await go(staff.page, "/zeiten");
@@ -172,7 +200,7 @@ async function contractHref(page, company, title) {
   body = await text(reader.page, "body");
   check(res.status() === 200 && /2:00 Std\. zusätzliche Zeit/.test(body), "Portal ohne Budgetbefugnis: Anfrage sichtbar");
   check((await reader.page.locator('button:has-text("freigeben")').count()) === 0 && /entscheidet eine andere Person/.test(body), "Portal ohne Budgetbefugnis: keine Freigabe möglich");
-  check(!/€/.test(body.split("Shield Digital").slice(0, -1).join("")) || !/650,00|750,00/.test(body), "Portal ohne Budgetbefugnis: kein Honorar");
+  check(!/€/.test(body.split("Shield Digital").slice(0, -1).join("")) || !/650,00|690,00|750,00/.test(body), "Portal ohne Budgetbefugnis: kein Honorar");
   await snap(reader.page, "portal-ohne-befugnis-phone");
   res = await go(reader.page, `/portal/auftraege/${orderAlbers}/betreuung`);
   check(res.status() === 404, "Portal: Betreuung eines fremden Kunden nicht erreichbar (404)");

@@ -57,7 +57,22 @@ async function dialog(page, trigger, fill, submit) {
   const reportId = reportUrl.split("/").pop();
   let body = await text(page);
   check(body.includes("Google Ads") && body.includes("Datenstand") && body.includes("CSV-Import"), "Kennzahlen nennen Quelle und Datenstand");
-  check(body.includes("Website") && body.includes("keine Messwerte"), "fehlende Website-Werte bleiben leer und sind benannt");
+  // Für Lindgrün liegen seit dem 17.09.2026 von Hand gepflegte Website-Tageswerte vor: Im November
+  // erscheinen sie mit Quelle, nichts fehlt. Der August liegt vor allen Tageswerten des Auftrags.
+  check(body.includes("Website") && body.includes("von Hand gepflegt") && !body.includes("keine Messwerte"), "Website-Werte des Zeitraums stehen mit Quelle am Bericht");
+  await go(page, "/berichte");
+  await page.locator('button:has-text("Bericht anlegen")').first().click();
+  await d.waitFor();
+  await d.locator("select[name=orderId]").selectOption({ label: await d.locator("select[name=orderId] option", { hasText: "AU-2026-0002" }).first().innerText() });
+  await d.locator("input[name=periodStart]").fill("2026-08-01");
+  await d.locator("input[name=periodEnd]").fill("2026-08-31");
+  await d.locator("input[name=title]").fill("Monatsbericht August 2026 – Lindgrün");
+  await d.locator("button[type=submit]").click();
+  await page.waitForURL((u) => /\/berichte\/c[a-z0-9]+$/.test(u.pathname) && u.pathname !== reportUrl, { timeout: 15000 });
+  const emptyBody = await text(page);
+  const gap = page.locator("[data-platform-missing=WEBSITE]");
+  check((await gap.count()) === 1 && (await gap.innerText()).includes("keine Messwerte") && !emptyBody.includes("Sitzungen") && !emptyBody.includes("von Hand gepflegt"), "fehlende Website-Werte bleiben leer und sind benannt");
+  await go(page, reportUrl);
   check((await page.locator("[data-hinweis=zuschreibung]").count()) === 1, "Hinweis auf Überschneidung zugeschriebener Conversions");
 
   await page.locator('button:has-text("Leere Abschnitte aus Projektdaten füllen")').click();
@@ -131,9 +146,11 @@ async function dialog(page, trigger, fill, submit) {
   // ── Agenturauswertung: Inhaberin, Buchhaltung, Mitarbeit ──
   s = await open({ user: "inhaberin@shield-digital.example" });
   page = s.page;
-  await go(page, "/berichte/agentur");
+  // Belege des Jahres 2026 ohne Entwurf: RE-2026-0001 bis -0010 samt Gutschrift RK-2026-0001 und
+  // Storno RK-2026-0002 (hebt RE-2026-0010 auf) – netto 6.495,00 €, kein Werbebudget berechnet.
+  await go(page, "/berichte/agentur?von=2026-01-01&bis=2026-12-04");
   body = await text(page);
-  check(body.includes("6.285,00") && body.includes("Deckungsbeitrag") && body.includes("keines berechnet"), "Inhaberin: Umsatz 6.285,00 € ohne Werbebudget, Deckungsbeitrag");
+  check(/Umsatz\s+aus 12 Belegen\s+6\.495,00/.test(body) && body.includes("Deckungsbeitrag") && body.includes("keines berechnet"), "Inhaberin: Umsatz 6.495,00 € aus 12 Belegen ohne Werbebudget, Deckungsbeitrag");
   await snap(page, "agentur");
   await page.locator('a[href*="zeige=umsatz"]').first().click();
   await page.waitForSelector("#vorgaenge");

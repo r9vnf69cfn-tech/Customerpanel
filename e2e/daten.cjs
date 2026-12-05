@@ -87,7 +87,22 @@ async function canLogIn(email) {
   await page.waitForSelector("text=Fristen gespeichert", { timeout: 10000 }).catch(() => undefined);
   await go(page, `${DATA}/aufbewahrung`);
   check((await page.inputValue("input[name=exportDays]")) === "21" && (await page.inputValue("input[name=documentYears]")) === "10", "Frist für Exportdateien gespeichert, Belegfrist unverändert");
-  check((await page.locator("button:has-text('Gewählte Regeln jetzt ausführen')").count()) === 0, "Ohne fällige Datensätze wird kein Lauf angeboten");
+  // Die Demodaten enthalten zwei 2025 abgeschlossene Aufträge; deren E-Mail-Kopien sind älter als
+  // 180 Tage. Fällig ist deshalb genau diese eine Regel – alle anderen lassen sich nicht wählen.
+  const run = "button:has-text('Gewählte Regeln jetzt ausführen')";
+  const selectable = await page.locator("input[name='rules[]']:not([disabled])").evaluateAll((els) => els.map((el) => el.value));
+  check(selectable.join(",") === "outbox" && (await page.locator("input[name='rules[]'][disabled]").count()) === 4 && (await page.locator(run).count()) === 1, `Nur die Regel mit fälligen Datensätzen (alte E-Mail-Kopien) lässt sich wählen (${selectable.join(",")})`);
+  await page.click(run);
+  await page.waitForTimeout(1200);
+  await go(page, `${DATA}/aufbewahrung`);
+  check(/Noch kein Lauf bestätigt/.test(await page.locator("main").innerText()) && (await page.locator("input[name='rules[]']:not([disabled])").count()) === 1, "Lauf ohne Auswahl und Bestätigung löscht nichts");
+  await page.check("input[name='rules[]'][value=outbox]");
+  await page.check("input[name=confirmed]");
+  await page.click(run);
+  const done = await page.waitForSelector("text=Lauf abgeschlossen: 0 Dateien, 0 Anfragen, 10 E-Mails, 0 Exportdateien, 0 Kunden", { timeout: 15000 }).then(() => true, () => false);
+  await go(page, `${DATA}/aufbewahrung`);
+  const after = await page.locator("main").innerText();
+  check(done && (await page.locator(run).count()) === 0 && (await page.locator("input[name='rules[]']:not([disabled])").count()) === 0 && /Derzeit ist nichts fällig/.test(after) && !/Noch kein Lauf bestätigt/.test(after), "Bestätigter Lauf entfernt die 10 E-Mail-Kopien und steht im Protokoll; ohne fällige Datensätze wird kein Lauf angeboten");
 
   // ── Offboarding Kunde ─────────────────────────────────────────────────────
   await go(page, `${DATA}/offboarding`);

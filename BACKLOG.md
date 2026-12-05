@@ -82,5 +82,8 @@ Kurzer Stand je Etappe: **umgesetzt**, **geprüft** (automatischer Test oder Dur
 - Nicht gegen echte Dienste geprüft (brauchen Zugangsdaten): Abruf bei Google Ads und Meta
   (API-Version angenommen), SMTP-Versand im Echtbetrieb, Postfach-Webhook, KI-Zusammenfassung des Assistenten. GA4, Search Console
   und Kalender sind nicht angebunden und werden so angezeigt.
-- Abschluss: Browserdurchlauf der fünf Kernansichten ·
-  Start- und Betriebsanleitung · Produktionsbuild
+- Die Browserprüfungen (`e2e/*.cjs`) enthalten feste Termine rund um den Stichtag der Demodaten
+  (Dezember 2026); mit fortschreitendem Kalender müssen einzelne Annahmen nachgezogen werden.
+- Aufbewahrungsvorschau zeigt kurz nach Mitternacht gemischte Stichtage (UTC gegen Berlin) – reine Anzeige.
+- Die gesperrte Schaltfläche „Preisänderung vorschlagen“ nennt den Grund nicht am Element
+  (der offene Vorschlag steht direkt darunter).

@@ -155,11 +155,21 @@ async function submitDialog(page, button) {
   await page.fill("dialog.dialog[open] [name=deliveryDate]", "2026-12-11");
   await page.fill("dialog.dialog[open] [name=fee]", "450,00");
   await page.fill("dialog.dialog[open] [name=usageScope]", "Bezahlte Anzeigen auf Meta, Deutschland");
-  await page.fill("dialog.dialog[open] [name=usageEnd]", "2026-12-20");
+  // Ablauf der Nutzungsrechte 16 Tage nach dem heutigen Kalendertag (Europe/Berlin, wie die Anwendung
+  // rechnet) – ein festes Datum stimmte nur an einem einzigen Tag mit „noch 16 Tage“ überein.
+  const [ty, tm, td] = new Intl.DateTimeFormat("en-CA", { timeZone: "Europe/Berlin" }).format(new Date()).split("-").map(Number);
+  const usageEnd = new Date(Date.UTC(ty, tm - 1, td + 16)).toISOString().slice(0, 10);
+  const usageEndShown = usageEnd.split("-").reverse().join(".");
+  await page.fill("dialog.dialog[open] [name=usageEnd]", usageEnd);
   await page.locator("dialog.dialog[open] label", { hasText: title }).locator("input").check();
   check(await submitDialog(page, "Vertrag anlegen"), "Vertrag mit Creator angelegt");
-  body = await text(page);
-  check(body.includes(creator) && body.includes("450,00") && body.includes("noch 16 Tage") && body.includes(title), "Vertrag zeigt Honorar, Liefertermin, Nutzungsrechte mit Ablauf und Motiv");
+  // Die Demodaten enthalten bereits einen Vertrag (Mara Lindqvist, ebenfalls 450,00 €) – geprüft wird
+  // deshalb nur der Eintrag des neu angelegten Vertrags.
+  const contractRow = page.locator("main li", { hasText: creator });
+  await contractRow.first().waitFor({ timeout: 10000 }).catch(() => {});
+  body = (await contractRow.count()) === 1 ? await contractRow.innerText() : "";
+  if (!body.includes("noch 16 Tage")) console.log("     Eintrag:", body.replace(/\s+/g, " ").slice(0, 400));
+  check(body.includes("450,00") && body.includes("11.12.2026") && body.includes(usageEndShown) && body.includes("noch 16 Tage") && body.includes(title), "Vertrag zeigt Honorar, Liefertermin, Nutzungsrechte mit Ablauf und Motiv");
   await page.locator("main li", { hasText: creator }).locator("button:has-text('Beauftragung vermerken')").click();
   await page.waitForSelector(`main li:has-text('${creator}') >> text=Beauftragt`, { timeout: 10000 }).catch(() => {});
   check((await page.locator("main li", { hasText: creator }).innerText()).includes("Beauftragt"), "Beauftragung vermerkt");
@@ -185,8 +195,14 @@ async function submitDialog(page, button) {
   await page.fill("dialog.dialog[open] [name=budget]", "300");
   await page.fill("dialog.dialog[open] [name=criterion]", "Niedrigere Kosten je Kauf bei mindestens 20 Käufen.");
   check(await submitDialog(page, "Test planen"), "Test geplant");
-  const testRow = page.locator("main li", { hasText: test });
+  // Der Eintrag wird über seine Überschrift gefunden: Der Test der Demodaten („Frische gegen
+  // Probierpaket“, 11.12.–24.12.2026) nutzt dieselben Varianten und nennt den neuen Test deshalb
+  // in seinem Hinweis auf die Überschneidung.
+  const testEntry = (name) => page.locator("main li[id^='test-']").filter({ has: page.locator("h3", { hasText: name }) });
+  const testRow = testEntry(test);
   body = await testRow.innerText();
+  const seededTest = await testEntry("Frische gegen Probierpaket").innerText();
+  check(body.includes("Überschneidet sich mit „Frische gegen Probierpaket“") && seededTest.includes(`Überschneidet sich mit „${test}“`), "Beide Tests nennen die Überschneidung derselben Varianten");
   check(body.includes("Geplant") && body.includes("14 Tage") && body.includes("300,00") && body.includes("Niedrigere Kosten") && await testRow.locator("img").count() === 2, "Test zeigt Hypothese, Varianten mit Bild, Laufzeit, Budget und Kriterium");
   await testRow.locator("button:has-text('Start vermerken')").click();
   await page.waitForSelector("text=Noch nicht einsatzbereit", { timeout: 10000 }).catch(() => {});
@@ -225,8 +241,8 @@ async function submitDialog(page, button) {
   check(await staff.page.locator("main button:has-text('Nachschub planen')").count() === 0 && await staff.page.locator("main button:has-text('Motiv anlegen')").count() === 1, "Mitarbeit legt Motive an, plant aber nicht den Nachschub");
   await go(staff.page, `${base}/creator`);
   body = await text(staff.page);
-  check(body.includes("Mara Lind") && !body.includes("450,00") && !/Honorar/.test(body), "Mitarbeit sieht den Vertrag ohne Honorar");
-  await staff.page.locator("main li", { hasText: "Mara Lind" }).first().locator("button:has-text('Bearbeiten')").click();
+  check(body.includes(creator) && body.includes("Mara Lindqvist") && !body.includes("450,00") && !/Honorar/.test(body), "Mitarbeit sieht beide Verträge (neu und Demodaten) ohne Honorar");
+  await staff.page.locator("main li", { hasText: creator }).first().locator("button:has-text('Bearbeiten')").click();
   await staff.page.waitForSelector("dialog.dialog[open] form");
   check(await staff.page.locator("dialog.dialog[open] [name=fee]").count() === 0, "Formular der Mitarbeit hat kein Honorarfeld");
   await staff.page.keyboard.press("Escape");

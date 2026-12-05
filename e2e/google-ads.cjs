@@ -130,7 +130,10 @@ async function pictures(session, base, suffix) {
 
   // ── CSV-Import zweimal ────────────────────────────────────────────────────
   const csv = path.join(os.tmpdir(), `w12-import-${stamp}.csv`);
-  fs.writeFileSync(csv, ["Tag;Kampagne;Impressionen;Klicks;Kosten;Conversions", "03.12.2026;Gartenbau Bonn – Suche;512;31;41,20;", "04.12.2026;Gartenbau Bonn – Suche;498;27;38,75;2", "kein Datum;Gartenbau Bonn – Suche;1;1;1,00;0"].join("\n"), "utf8");
+  // Die Demodaten enthalten für Lindgrün Tageswerte bis 03.12.2026 (dort 538 Impressionen, 54,34 €,
+  // 3 Conversions für „Gartenbau Bonn – Suche“). Die Datei berichtigt diesen Tag ohne Angabe der
+  // Conversions, bringt den 04.12.2026 neu (einmal ohne, einmal mit Conversions) und eine Fehlerzeile.
+  fs.writeFileSync(csv, ["Tag;Kampagne;Impressionen;Klicks;Kosten;Conversions", "03.12.2026;Gartenbau Bonn – Suche;512;31;41,20;", "04.12.2026;Gartenbau Bonn – Suche;498;27;38,75;", "04.12.2026;Gartenpflege – Suche;240;12;14,10;2", "kein Datum;Gartenbau Bonn – Suche;1;1;1,00;0"].join("\n"), "utf8");
   const importOnce = async () => {
     await go(page, `${orderHref}/werbedaten?plattform=google`);
     const dlg = await openDialog(page, "CSV importieren");
@@ -147,18 +150,25 @@ async function pictures(session, base, suffix) {
     return { preview, outcome };
   };
   const first = await importOnce();
-  check(/Zeile 4/.test(first.preview), "Vorschau meldet die fehlerhafte Zeile mit Zeilennummer");
-  await page.locator("main table.tbl tbody tr", { hasText: "03.12.2026" }).first().waitFor({ timeout: 15000 }).catch(() => {});
+  check(/Zeile 5/.test(first.preview), "Vorschau meldet die fehlerhafte Zeile mit Zeilennummer");
+  check(/Neu angelegt\s+2\b/.test(first.outcome) && /Berichtigt\s+1\b/.test(first.outcome), "Import nennt zwei neue und einen berichtigten Tageswert");
+  const dayRow = (day, campaign) => page.locator("main table.tbl tbody tr", { hasText: day }).filter({ hasText: campaign }).first();
+  await dayRow("04.12.2026", "Gartenbau Bonn – Suche").waitFor({ timeout: 15000 }).catch(() => {});
   body = await text(page);
   const rowsAfterFirst = (body.match(/0[34]\.12\.2026\s+Gartenbau Bonn – Suche/g) || []).length;
-  check(rowsAfterFirst === 2, `Zwei Tageswerte übernommen (${rowsAfterFirst})`);
-  const emptyRow = await page.locator("tr", { hasText: "03.12.2026" }).first().innerText();
-  check(/41,20/.test(emptyRow) && /–/.test(emptyRow) && !/\t0\t/.test(emptyRow), "Leere Conversion-Zelle bleibt „–“, nicht 0");
+  check(rowsAfterFirst === 2, `Zwei Tageswerte der Kampagne stehen in der Liste (${rowsAfterFirst})`);
+  const cells = async (row) => (await row.locator("td").allInnerTexts()).map((c) => c.trim());
+  const emptyRow = await cells(dayRow("04.12.2026", "Gartenbau Bonn – Suche"));
+  check(emptyRow[2] === "498" && /^38,75/.test(emptyRow[4]) && emptyRow[5] === "–", `Leere Conversion-Zelle eines neuen Tages bleibt „–“, nicht 0 (${emptyRow[5]})`);
+  const fullRow = await cells(dayRow("04.12.2026", "Gartenpflege – Suche"));
+  check(fullRow[2] === "240" && fullRow[5] === "2", "Genannte Conversions werden übernommen");
+  const fixedRow = await cells(dayRow("03.12.2026", "Gartenbau Bonn – Suche"));
+  check(fixedRow[2] === "512" && /^41,20/.test(fixedRow[4]) && fixedRow[5] === "3", `Berichtigter Tag: neue Werte, die leere Zelle überschreibt die bekannten 3 Conversions nicht (${fixedRow[5]})`);
   const second = await importOnce();
   check(/nichts geändert und nichts doppelt angelegt/.test(second.outcome), "Zweiter Import ändert nichts");
   body = await text(page);
   const rowsAfterSecond = (body.match(/0[34]\.12\.2026\s+Gartenbau Bonn – Suche/g) || []).length;
-  check(rowsAfterSecond === 2, `Nach dem zweiten Import weiterhin zwei Zeilen (${rowsAfterSecond})`);
+  check(rowsAfterSecond === 2 && (await page.locator("main table.tbl tbody tr", { hasText: "04.12.2026" }).count()) === 2, `Nach dem zweiten Import weiterhin zwei Zeilen (${rowsAfterSecond})`);
   check(body.includes("Nicht verbunden."), "Werbedaten nennen die fehlende Verbindung und den Datenstand");
   fs.unlinkSync(csv);
 
